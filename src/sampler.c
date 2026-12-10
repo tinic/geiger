@@ -851,10 +851,17 @@ static VOID prof_video_measure(VOID)
     if (prof_vblcount == frame)
         return;
 
-    prof_ntsc_video = (BOOL)(max_vpos < PROF_LINES_NTSC);
+    /* The frame is as long as the beam went: lines 0 to max_vpos.  An NTSC
+       long frame reaches line 262, which is NOT under PROF_LINES_NTSC; the
+       test was "max_vpos < 262", so every such machine was given a 312-line
+       frame and every duration came out 19% long (an A3000: Wait 10 read as
+       12.07 s, and the surplus 50 lines a frame as "15% unsampled").
+       Halfway between the two standards decides which one this is. */
+    if (max_vpos < 200UL || max_vpos > 320UL)
+        return;                         /* not a frame we know; keep Exec's */
+    prof_ntsc_video = (BOOL)(max_vpos < (PROF_LINES_NTSC + PROF_LINES_PAL) / 2UL);
     prof_vblank_hz  = prof_ntsc_video ? 60UL : 50UL;
-    prof_framecck   = (prof_ntsc_video ? PROF_LINES_NTSC : PROF_LINES_PAL) *
-                      PROF_CCK_LINE;
+    prof_framecck   = (max_vpos + 1UL) * PROF_CCK_LINE;
 }
 
 static VOID prof_watchdog_stop(VOID)
@@ -1715,7 +1722,10 @@ BOOL             claimed = FALSE;
     }
 
     prof_bufsize = max_samples * (ULONG)sizeof(struct ProfSample);
-    prof_buf = (struct ProfSample *)AllocMem(prof_bufsize, MEMF_ANY | MEMF_CLEAR);
+    /* Not cleared: the vector writes every field of every sample it stores
+       and pads every stack to the full depth, and only stored entries are
+       ever read.  Clearing a CALLSCAN=64 buffer took 2.9 s on an A3000. */
+    prof_buf = (struct ProfSample *)AllocMem(prof_bufsize, MEMF_ANY);
     if (prof_buf == NULL)
     {
         prof_free_tables();
@@ -1728,7 +1738,7 @@ BOOL             claimed = FALSE;
     if (prof_want_depth != 0UL)
     {
         prof_stksize = max_samples * prof_want_depth * 4UL;
-        prof_stk = (ULONG *)AllocMem(prof_stksize, MEMF_ANY | MEMF_CLEAR);
+        prof_stk = (ULONG *)AllocMem(prof_stksize, MEMF_ANY);
         if (prof_stk == NULL)
         {
             FreeMem(prof_buf, prof_bufsize);

@@ -269,18 +269,37 @@ class Geiger:
         when the two disagree.
         """
         out, base, prev = [], 0, None
+        frame = self.frame_cck()
         for _pc, _sr, _fmt, _task, raw in self.samples:
             vpos = ((raw >> 16) & 1) << 8 | ((raw >> 8) & 0xFF)
             hpos = raw & 0xFF
             pos = vpos * CCK_LINE + hpos        # hpos is already colour clocks
             if prev is not None and pos < prev:
-                base += self.framecck
+                base += frame
             prev = pos
             out.append(base + pos)
         if out:
             first = out[0]
             out = [t - first for t in out]
         return out
+
+    def frame_cck(self):
+        """Colour clocks a video frame, from the samples when the header is
+        wrong.  Geiger before this check called an NTSC long frame (lines 0
+        to 262) a 312-line PAL one, and every duration came out 19% long.  A
+        couple of hundred samples none of which got past line 270 cannot come from a
+        312-line frame."""
+        if getattr(self, "_frame", None) is None:
+            self._frame = self.framecck
+            if self.framecck // CCK_LINE > 300 and len(self.samples) >= 200:
+                top = max((((r >> 16) & 1) << 8) | ((r >> 8) & 0xFF)
+                          for _p, _s, _f, _t, r in self.samples)
+                if 255 <= top <= 270:
+                    self._frame = (top + 1) * CCK_LINE
+                    self.frame_note = ("the header says %d lines a frame, the "
+                                       "samples never pass line %d: timed as "
+                                       "%d" % (self.framecck // CCK_LINE, top, top + 1))
+        return self._frame
 
     def us(self, cck):
         return cck * 1000000.0 / self.colorclock
@@ -1311,7 +1330,7 @@ def gap_report(prof, times, res):
     # through.  A gap longer than a whole frame aliases to a short one and is
     # the only way these two can disagree, so when they do, say so rather than
     # quietly under-reporting.
-    seen_frames = (times[-1] - times[0]) // prof.framecck if prof.framecck else 0
+    seen_frames = (times[-1] - times[0]) // prof.frame_cck() if prof.framecck else 0
     lost_frames = max(0, prof.frames - seen_frames - 2)
     extra_frames = max(0, seen_frames - prof.frames - 2)
 
@@ -2747,7 +2766,8 @@ JSON (--json FILE, or - for stdout), schema "geiger-report/1"
   next       the suggested next commands, as argv lists
   Warning codes: refused-*, overflow, lost-audio, rate-dip, odd-frame,
   unsampled-high, lost-frames, beam-mismatch, idle-high, few-samples,
-  no-symbols, unattributed.
+  no-symbols, unattributed, frame-corrected (an older Geiger mistimed an
+  NTSC frame; the report corrected it from the samples).
 
 EXIT CODES  0 ok   1 a self-test (--contain/--expect-stack) failed
             2 refused, unreadable or corrupt input, or nothing matched
@@ -3259,6 +3279,10 @@ def report(args):
           % (prof.attnflags, prof.vbr, prof.execver,
              "NTSC" if prof.flags & NTSC else "PAL"))
 
+    prof.frame_cck()
+    if getattr(prof, "frame_note", None):
+        print("frame        corrected: %s" % prof.frame_note)
+        NOTES.add("frame-corrected", prof.frame_note)
     if prof.flags & ODDFORMAT:
         NOTES.add("odd-frame", "a frame was not format $0; the PCs are not trustworthy")
         print("!! a frame was not format $0, these PCs are NOT trustworthy")

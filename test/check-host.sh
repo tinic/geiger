@@ -96,14 +96,17 @@ d = json.load(open(sys.argv[1]))
 assert len(d["timeline"]) == 4 and sum(s["samples"] for s in d["timeline"]) == d["run"]["samples"]
 assert d["timeline"][1]["top"][0]["name"] == "chain_leaf", d["timeline"][1]
 PY
-# rate100.prof: geigerchain at RATE=100 on the A3000, which holds the sampling
-# source 2.5 ms once a frame.  15% of the samples are missing, in steps of
-# 1.25 periods that no gap threshold sees.
+# rate100.prof: geigerchain at RATE=100 on the A3000, whose display runs NTSC
+# long frames (lines 0-262).  The Geiger that took it called that a 312-line
+# frame, so the run read 19% long and the surplus as "15% unsampled".  The
+# report corrects the frame from the samples: 313 samples at 100 Hz is 3.1 s.
 $G rate100.prof --json "$OUT/r100.json" > /dev/null 2>&1 || true
-check "unsampled time is the shortfall against the rate, not only long gaps" python3 - "$OUT/r100.json" <<'PY'
+check "an NTSC frame mislabelled as PAL is corrected from the samples" python3 - "$OUT/r100.json" <<'PY'
 import json, sys
-q = json.load(open(sys.argv[1]))["quality"]
-assert 12.0 < q["unsampled_pct"] < 18.0, q
+d = json.load(open(sys.argv[1]))
+assert d["quality"]["unsampled_pct"] < 3.0, d["quality"]
+assert 3.0 < d["run"]["duration_s"] < 3.3, d["run"]
+assert any(w["code"] == "frame-corrected" for w in d["quality"]["warnings"])
 PY
 
 # Broken input ends in exit code 2 and a reason, never a traceback, and with
