@@ -49,7 +49,7 @@ import json, sys
 d = sys.argv[1]
 assert open(d + "/p.svg").read().startswith("<svg")
 lines = open(d + "/p.folded").read().splitlines()
-assert any(l.split(" ")[0].endswith("_chain_outer_a;_chain_mid;_chain_leaf") for l in lines), lines[:3]
+assert any(l.rsplit(" ", 1)[0].endswith("_chain_outer_a;_chain_mid;_chain_leaf") for l in lines), lines[:3]
 json.load(open(d + "/p.json"))
 PY
 check "library names from the built-in table" python3 - "$HERE/../host/lvo-names.txt" <<'PY'
