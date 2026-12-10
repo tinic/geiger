@@ -1,16 +1,16 @@
 /*
- * profspin, an ordinary program, for proving the profiler on something that
+ * geigerspin, an ordinary program, for proving the profiler on something that
  * is not part of it.
  *
- * This links nothing from tools/profiler and is not recompiled for profiling:
+ * This links nothing from Geiger and is not recompiled for profiling:
  *
- *      Profile OUT=spin.prof profspin RANGES=spin.ranges
+ *      Geiger OUT=spin.prof geigerspin RANGES=spin.ranges
  *
  * RANGES is GROUND TRUTH FOR THE CHECKER, not anything the profiler consumes:
  * the exact byte range of each assembly kernel, taken from the linker's own
  * labels, and the wall clock it measured in each phase.  The kernels have no
  * calls in them, so during their phases every sample must land inside them.
- * tools/profiler/profreport.py --contain reads that file.
+ * geiger-report --contain reads that file.
  *
  * There are no phase marks: the profiler cannot ask a program it did not build
  * to call anything, so the check is made over the whole run against the ratios
@@ -27,18 +27,17 @@
 #include <proto/dos.h>
 
 #include <stdio.h>
+#include "../src/compat.h"
 #include <string.h>
 
 /*
- * The three kernels are tools/profiler/profspin.S and read their argument at
- * 4(sp).  This is built with the stack's own flags, -mregparm=3 among them, so
+ * The three kernels are test/geigerspin.S and read their argument at
+ * 4(sp).  It may be built with -mregparm=3, so
  * without a pin here `reps` would go to d0 and the kernel would count whatever
  * the stack happened to hold.
  *
- * The attribute is spelled out rather than taken from
- * <aminetxduo/asm_abi.h>: this directory is self-contained on purpose (see
- * CMakeLists.txt) and is meant to be lifted out into its own repository, so it
- * does not grow an include path into the stack for five lines.
+ * The attribute is spelled out here so that the program builds with any
+ * flags a caller chooses, -mregparm included.
  */
 #if defined(__m68k__) && (defined(__GNUC__) || defined(__clang__))
 #  define SPIN_ASM_ARGS __attribute__((__stkparm__))
@@ -82,7 +81,7 @@ struct DateStamp ds;
  * for the hardware rather than fighting a program for it" is something that
  * can be demonstrated instead of asserted:
  *
- *      Profile profspin AUDIO=3
+ *      Geiger geigerspin AUDIO=3
  *
  * should report that channel 3 is taken and move to channel 2, and the
  * profile should be as good as the one without it.
@@ -101,7 +100,7 @@ UBYTE map[1];
     if (areq == NULL) { DeleteMsgPort(aport); aport = NULL; return(FALSE); }
 
     map[0] = (UBYTE)(1U << ch);
-    areq->ioa_Request.io_Message.mn_Node.ln_Pri = 10;   /* above Profile's 0 */
+    areq->ioa_Request.io_Message.mn_Node.ln_Pri = 10;   /* above Geiger's 0 */
     areq->ioa_Request.io_Command = ADCMD_ALLOCATE;
     areq->ioa_Request.io_Flags   = ADIOF_NOWAIT;
     areq->ioa_AllocKey           = 0;
@@ -139,7 +138,7 @@ char           line[128];
     rd = ReadArgs((STRPTR)TEMPLATE, opt, NULL);
     if (rd == NULL)
     {
-        PrintFault(IoErr(), (STRPTR)"profspin");
+        PrintFault(IoErr(), (STRPTR)"geigerspin");
         return(RETURN_ERROR);
     }
 
@@ -151,7 +150,7 @@ char           line[128];
            four billion turns of a loop nothing can break. */
         if (given < 0L || (ULONG)given > 0xFFFFFFFFUL / reps[0])
         {
-            Printf((STRPTR)"profspin: SCALE must be 0 to %ld\n",
+            Printf((STRPTR)"geigerspin: SCALE must be 0 to %ld\n",
                    (long)(0xFFFFFFFFUL / reps[0]));
             FreeArgs(rd);
             return(RETURN_ERROR);
@@ -165,11 +164,11 @@ char           line[128];
 
         if (ch <= 3UL && grab_channel(ch))
         {
-            Printf((STRPTR)"profspin: holding audio channel %ld\n", (long)ch);
+            Printf((STRPTR)"geigerspin: holding audio channel %ld\n", (long)ch);
         }
         else
         {
-            Printf((STRPTR)"profspin: could NOT take audio channel %ld\n", (long)ch);
+            Printf((STRPTR)"geigerspin: could NOT take audio channel %ld\n", (long)ch);
         }
     }
 
@@ -228,7 +227,7 @@ char           line[128];
         Close(fh);
     }
 
-    Printf((STRPTR)"profspin: %ld %ld %ld %ld ms\n",
+    Printf((STRPTR)"geigerspin: %ld %ld %ld %ld ms\n",
            (long)ms[0], (long)ms[1], (long)ms[2], (long)ms[3]);
 
     drop_channel();

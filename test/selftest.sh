@@ -2,12 +2,12 @@
 #
 # Prove the profiler, end to end, in one command.
 #
-#   tools/profiler/selftest.sh [-b BUILDDIR] [-m MODEL] [-c CPU] [-t SECONDS]
+#   test/selftest.sh [-b BUILDDIR] [-m MODEL] [-c CPU] [-t SECONDS]
 #
 # RUN IT ON MORE THAN ONE CPU, because the frame is what is in question:
 #
-#   tools/profiler/selftest.sh -b build/p20                 68020, 8-byte frame
-#   tools/profiler/selftest.sh -b build/p00 -m A500         68000, 6-byte frame
+#   test/selftest.sh -b build/p20                 68020, 8-byte frame
+#   test/selftest.sh -b build/p00 -m A500         68000, 6-byte frame
 #
 # and with AMINETXDUO_KICKSTART pointing at a ROM the model can boot, an
 # A1200 ROM in an A500 does not fail as a bad ROM, it fails as an emulator
@@ -37,17 +37,17 @@ done
 case "$BUILD" in /*) ;; *) BUILD="$ROOT/$BUILD" ;; esac
 BIN="$BUILD/tools/profiler"
 
-for f in Profile profspin profspin.map; do
+for f in Geiger geigerspin geigerspin.map; do
     [ -f "$BIN/$f" ] || {
         echo "missing $BIN/$f" >&2
-        echo "  cmake --build $BUILD --parallel --target Profile profspin" >&2
+        echo "  cmake --build $BUILD --parallel --target Geiger geigerspin" >&2
         exit 2
     }
 done
 
 AMIGA_TOOLCHAIN_QUIET=1 . "$ROOT/tools/amiga-toolchain.sh"
 
-echo "==> Profile $BIN/profspin under $MODEL${CPU:+ (CPU $CPU)}"
+echo "==> Geiger $BIN/geigerspin under $MODEL${CPU:+ (CPU $CPU)}"
 
 # There is no exclusive lane left: it lived in the FS-UAE runner's slot lock,
 # and Amiberry has none.  Keep the machine idle by hand before believing a
@@ -55,8 +55,8 @@ echo "==> Profile $BIN/profspin under $MODEL${CPU:+ (CPU $CPU)}"
 # figures in this project.
 "$ROOT/tools/amiberry-run.sh" -t "$TIMEOUT" -m "$MODEL" \
     ${CPU:+-c "$CPU"} \
-    -a "OUT=DH0:spin.prof FOLDED=DH0:spin.folded profspin RANGES=DH0:spin.ranges" \
-    "$BIN/Profile" "$BIN/profspin"
+    -a "OUT=DH0:spin.prof FOLDED=DH0:spin.folded geigerspin RANGES=DH0:spin.ranges" \
+    "$BIN/Geiger" "$BIN/geigerspin"
 
 HD="$ROOT/build/amiberry-testhd-${AMINETXDUO_RUN_TAG:-amiberry}"
 for f in spin.prof spin.ranges; do
@@ -64,8 +64,8 @@ for f in spin.prof spin.ranges; do
 done
 
 echo
-exec "$ROOT/tools/profiler/profreport.py" "$HD/spin.prof" \
-    --exe "$BIN/profspin" --map "$BIN/profspin.map" --objdir "$BIN" \
+exec "$ROOT/geiger-report" "$HD/spin.prof" \
+    --exe "$BIN/geigerspin" --map "$BIN/geigerspin.map" --objdir "$BIN" \
     --nm "${AMIGA_TOOLCHAIN_ROOT}/bin/m68k-amigaos-nm" \
     --ndk "${AMIGA_NDK:-}" \
     --contain "$HD/spin.ranges" \

@@ -1,4 +1,4 @@
-| profspin, known-hot kernels, for proving the profiler against a program it
+| geigerspin, known-hot kernels, for proving the profiler against a program it
 | is not part of.
 |
 | These are assembly and not C for one reason: the check they exist for is "did

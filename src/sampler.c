@@ -1,5 +1,5 @@
 /*
- * Profile, timer-driven PC sampling.  See prof.h for why the sample is taken
+ * Geiger, timer-driven PC sampling.  See sampler.h for why the sample is taken
  * in the autovector rather than in an Exec interrupt server.
  *
  * This file does the parts that need AmigaOS rather than 68k: getting an audio
@@ -14,7 +14,7 @@
  * SPDX-License-Identifier: MIT
  */
 
-#include "prof.h"
+#include "sampler.h"
 
 #include <exec/execbase.h>
 #include <exec/interrupts.h>
@@ -32,6 +32,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include "compat.h"
 #include <string.h>
 
 
@@ -96,7 +97,7 @@ int      i;
 
 /* ------------------------------------------------- shared with the .S ---- */
 
-/* Non-static: prof_vector.S addresses all of these absolute. */
+/* Non-static: vector.S addresses all of these absolute. */
 ULONG   prof_next;          /* write cursor                                 */
 ULONG   prof_limit;         /* one past the last usable record              */
 ULONG   prof_hits;          /* level-4 interrupts the vector saw            */
@@ -212,7 +213,7 @@ static struct ProfLibSeg   *prof_libsegs;
 static ULONG                prof_nlibsegs, prof_maxlibsegs;
 
 /*
- * The caller window.  prof_vector.S reads all five, so none of them is static
+ * The caller window.  vector.S reads all five, so none of them is static
  * and none may be renamed without changing the assembly too.  A zero
  * prof_watch_lo disarms it, which is the state a run that never asked for one
  * stays in, at the cost of one compare per sample.
@@ -227,14 +228,14 @@ ULONG                       prof_ncalls;
    plus the exception frame, which grew a word on the 68010. */
 ULONG                       prof_frameadj;
 
-/* prof_vector.S reaches into struct Task with these as literals, because an
+/* vector.S reaches into struct Task with these as literals, because an
    interrupt handler cannot call offsetof().  They are Exec ABI and have not
    moved since 1985, but a wrong one here reads a stack bound out of the
    wrong field and validates nothing, so they are checked at compile time. */
 _Static_assert(offsetof(struct Task, tc_SPLower) == 58,
-               "prof_vector.S has tc_SPLower at 58");
+               "vector.S has tc_SPLower at 58");
 _Static_assert(offsetof(struct Task, tc_SPUpper) == 62,
-               "prof_vector.S has tc_SPUpper at 62");
+               "vector.S has tc_SPUpper at 62");
 
 /* Snapshots refused because the stack could not be shown to be one. */
 ULONG                       prof_call_refused;
@@ -366,7 +367,7 @@ static VOID prof_record_seglists(VOID)
     {
         prof_nsegs = PROF_MAX_SEGS;
     }
-    (VOID)prof_walk_seglist(prof_self_seg, PRK_PROFILER, "Profile", NULL, 0UL);
+    (VOID)prof_walk_seglist(prof_self_seg, PRK_PROFILER, "Geiger", NULL, 0UL);
 }
 
 /*
@@ -397,7 +398,7 @@ VOID prof_target_is_self(VOID)
 /* --------------------------------------------- where Kickstart's code is --- */
 
 /*
- * Find a library's ProfSegTag, if it has one.  prof.h states the convention
+ * Find a library's ProfSegTag, if it has one.  sampler.h states the convention
  * and why it is a scanned self-identifying record rather than an offset.
  *
  * Only the positive half is searched.  That is where a library's data is; the
@@ -756,7 +757,7 @@ static VOID prof_watchdog_start(VOID)
     memset(&prof_vbl_irq, 0, sizeof(prof_vbl_irq));
     prof_vbl_irq.is_Node.ln_Type = NT_INTERRUPT;
     prof_vbl_irq.is_Node.ln_Pri  = -60;     /* after everybody else's */
-    prof_vbl_irq.is_Node.ln_Name = (char *)"Profile watchdog";
+    prof_vbl_irq.is_Node.ln_Name = (char *)"Geiger watchdog";
     prof_vbl_irq.is_Data         = NULL;
     prof_vbl_irq.is_Code         = (VOID (*)())prof_vbl_server;
 
@@ -938,14 +939,14 @@ static BOOL prof_audio_start(ULONG ch, ULONG rate_hz)
     memset(&prof_irq, 0, sizeof(prof_irq));
     prof_irq.is_Node.ln_Type = NT_INTERRUPT;
     prof_irq.is_Node.ln_Pri  = 0;
-    prof_irq.is_Node.ln_Name = (char *)"Profile";
+    prof_irq.is_Node.ln_Name = (char *)"Geiger";
     prof_irq.is_Data         = NULL;
     prof_irq.is_Code         = (VOID (*)())prof_audio_stub;
 
     /* After the allocation, so that whatever audio.device did on the way in is
        done with before we own the slot.  SetIntVector rather than
        AddIntServer: AUDx is a handler slot.  The stub clears INTREQ itself,
-       see prof_vector.S.  Nothing latches the way a CIA does, so the
+       see vector.S.  Nothing latches the way a CIA does, so the
        acknowledgement cannot be lost. */
     prof_audio_old  = SetIntVector(PROF_INTB_AUD(ch), &prof_irq);
     prof_audio_held = TRUE;
@@ -1045,7 +1046,7 @@ ULONG total = 0UL, total_frames = 0UL;
         Delay(PROF_PROBE_TICKS);
         if (w == 0UL)
         {
-            prof_log("Profile: probing %s", prof_srcname);
+            prof_log("Geiger: probing %s", prof_srcname);
         }
 
         got    = prof_hits - h0;
@@ -1074,7 +1075,7 @@ ULONG total = 0UL, total_frames = 0UL;
            and that is precisely the failure this exists to catch. */
         if (got < expect - expect / 3UL || got > expect + expect / 3UL)
         {
-            prof_log("Profile:   %s failed window %ld: %ld interrupts in"
+            prof_log("Geiger:   %s failed window %ld: %ld interrupts in"
                      " %ld frames, expected %ld", prof_srcname, (long)w,
                      (long)got, (long)frames, (long)expect);
             prof_err = "the source did not hold its programmed rate";
@@ -1082,7 +1083,7 @@ ULONG total = 0UL, total_frames = 0UL;
         }
     }
 
-    prof_log("Profile:   %s: %ld interrupts over %ld video frames",
+    prof_log("Geiger:   %s: %ld interrupts over %ld video frames",
              prof_srcname, (long)total, (long)total_frames);
     return(TRUE);
 }
@@ -1370,7 +1371,7 @@ static VOID prof_free_tables(VOID)
         prof_wins = NULL;
     }
 
-    /* DISARM BEFORE FREEING.  prof_vector.S tests prof_watch_lo and then
+    /* DISARM BEFORE FREEING.  vector.S tests prof_watch_lo and then
        writes through prof_call_next; freeing first would leave an interrupt
        handler storing into memory Exec had handed to somebody else. */
     prof_watch_lo   = 0UL;
@@ -1640,7 +1641,7 @@ BOOL             claimed = FALSE;
      */
     if (prof_conf[0] != '\0')
     {
-        prof_log("Profile: %s, sampling on %s instead", prof_conf, prof_srcname);
+        prof_log("Geiger: %s, sampling on %s instead", prof_conf, prof_srcname);
         prof_conf[0] = '\0';
     }
     prof_err = "";
@@ -1793,7 +1794,7 @@ BOOL              ok;
     ok &= prof_put(fh, prof_tasks, prof_ntasks * (ULONG)sizeof(struct ProfTask));
     ok &= prof_put(fh, prof_wins,  prof_nwins  * (ULONG)sizeof(struct ProfWindow));
     ok &= prof_put(fh, prof_buf,   stored      * (ULONG)sizeof(struct ProfSample));
-    /* Last, after the samples: see the version note in prof.h.  A version-2
+    /* Last, after the samples: see the version note in sampler.h.  A version-2
        reader stops at the end of the sample array and never sees these. */
     ok &= prof_put(fh, prof_libsegs, prof_nlibsegs * (ULONG)sizeof(struct ProfLibSeg));
     /* And the caller snapshots after those, for the same reason. */

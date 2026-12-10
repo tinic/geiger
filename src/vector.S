@@ -1,4 +1,4 @@
-| Profile, the level-4 autovector interposer.
+| Geiger, the level-4 autovector interposer.
 |
 | This runs as the FIRST instruction after the CPU takes the interrupt
 | exception, which is the only reason the profile can be trusted.  At entry SP
@@ -66,7 +66,7 @@ _prof_vector:
         move.l  a0,_prof_next
 
 | ---------------------------------------------------------------------------
-| The caller window.  Disarmed unless Profile was asked for one, and then it
+| The caller window.  Disarmed unless Geiger was asked for one, and then it
 | is one compare against a PC already in a register.
 |
 | The stack to copy is the interrupted code's, not ours.  A task calling into

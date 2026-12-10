@@ -1,0 +1,63 @@
+# Geiger, a sampling profiler for AmigaOS/m68k.
+#
+#   make                      Geiger, geigerspin and libgeiger.a in build/
+#   make CROSS=/opt/amiga/bin/m68k-amigaos-
+#
+# Needs only an m68k-amigaos toolchain with libnix and the NDK headers, such as
+# the AmigaPorts one (github.com/AmigaPorts/m68k-amigaos-gcc).  One binary runs
+# on every CPU from the 68000 to the 68060: vector.S hand-encodes MOVEC so it
+# assembles for the 68000, and the sampler reads the CPU at run time.
+#
+# SPDX-License-Identifier: MIT
+
+CROSS   ?= m68k-amigaos-
+CC      := $(CROSS)gcc
+AR      := $(CROSS)ar
+STRIP   := $(CROSS)strip
+B       := build
+
+CPU     ?= -m68000
+CFLAGS  ?= -Os
+CFLAGS  += $(CPU) -noixemul -Wall -Wextra
+# The integer-only printf family, when this toolchain's libnix has it.
+HAVE_SNIPRINTF := $(shell printf '\043include <stdio.h>\nint main(void){char b[4];return sniprintf(b,4,"x");}\n' | \
+	$(CC) -noixemul -Werror=implicit-function-declaration -x c - -o /dev/null 2>/dev/null && echo yes)
+CFLAGS  += $(if $(HAVE_SNIPRINTF),-DGEIGER_HAVE_SNIPRINTF)
+ASFLAGS := $(CPU)
+# --gc-sections is required for correctness, not size.  The toolchain's crt0.o
+# and libc.a carry DWARF, ld's amiga backend gives every .debug_* section a
+# loadable hunk, and an executable that has one comes out with no HUNK_RELOC32:
+# LoadSeg() relocates nothing and the program jumps into low memory before
+# main().  -Wl,-s does not prevent it; --gc-sections does.
+LDFLAGS += $(CPU) -noixemul -Wl,--gc-sections
+
+LIB_OBJ := $(B)/obj/sampler.o $(B)/obj/vector.o
+
+all: $(B)/Geiger $(B)/geigerspin $(B)/libgeiger.a
+
+$(B)/obj/%.o: src/%.c src/sampler.h src/compat.h | $(B)/obj
+	$(CC) $(CFLAGS) -c $< -o $@
+$(B)/obj/%.o: src/%.S | $(B)/obj
+	$(CC) $(ASFLAGS) -c $< -o $@
+$(B)/obj/geigerspin.o: test/geigerspin.c | $(B)/obj
+	$(CC) $(CFLAGS) -c $< -o $@
+$(B)/obj/geigerspin_s.o: test/geigerspin.S | $(B)/obj
+	$(CC) $(ASFLAGS) -c $< -o $@
+
+$(B)/libgeiger.a: $(LIB_OBJ)
+	$(AR) rcs $@.new $^ && mv $@.new $@
+
+# Each program keeps its symbols and its linker map: geiger-report needs both,
+# and geigerspin is the program the self-test resolves.
+$(B)/Geiger: $(B)/obj/geiger.o $(B)/libgeiger.a
+	$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $< -L$(B) -lgeiger
+$(B)/geigerspin: $(B)/obj/geigerspin.o $(B)/obj/geigerspin_s.o
+	$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(B)/obj:
+	mkdir -p $@
+
+clean:
+	rm -rf build
+
+.PHONY: all clean

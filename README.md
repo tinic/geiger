@@ -1,5 +1,21 @@
-Profile, a sampling profiler for AmigaOS/m68k
-===============================================
+Geiger, a sampling profiler for AmigaOS/m68k
+=============================================
+
+    Geiger [RATE=n] [SAMPLES=n] [CHANNEL=n] [STACK=n] [OUT=file]
+           [FOLDED=file] [TOP=n] [QUIET] <program> [arguments]
+
+Build it with any m68k-amigaos toolchain that has libnix and the NDK headers,
+for example the AmigaPorts one:
+
+    make                                   # build/Geiger, build/geigerspin
+    make CROSS=/opt/amiga/bin/m68k-amigaos-
+
+One binary runs on every CPU from the 68000 to the 68060.  The host report,
+host/geiger-report, needs Python 3 and the toolchain's m68k-amigaos-nm.
+
+This README is being rewritten for the standalone project; the text below is
+the original documentation from AmiNetXDuo, where Geiger started as
+tools/profiler.
 
     Profile [RATE=n] [SAMPLES=n] [CHANNEL=n] [STACK=n] [OUT=file]
             [FOLDED=file] [TOP=n] [QUIET] <program> [arguments]

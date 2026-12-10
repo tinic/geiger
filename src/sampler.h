@@ -1,7 +1,7 @@
 /*
- * Profile, timer-driven PC sampling for AmigaOS/m68k.
+ * Geiger, timer-driven PC sampling for AmigaOS/m68k.
  *
- * prof_vector.S is installed directly in the 68k autovector, NOT as an Exec
+ * vector.S is installed directly in the 68k autovector, NOT as an Exec
  * interrupt server: AddIntServer()'s dispatcher pushes registers on top of the
  * frame and the distance from SSP back to it is undocumented.  On entry SP
  * points exactly at the frame the CPU just built:
@@ -39,7 +39,7 @@
  * It wraps once a frame, ~20 ms PAL / ~17 ms NTSC.  A gap that swallowed a
  * WHOLE frame would alias; ph_Frames is the independent count that catches it.
  *
- * prof_vector.S knows these offsets.
+ * vector.S knows these offsets.
  */
 struct ProfSample
 {
@@ -73,7 +73,7 @@ struct ProfSample
 #define PROFF_RATEDIP   0x00000020UL    /* a window ran well under rate       */
 
 /* Everything is big-endian and naturally aligned, the file is written by the
-   68k and read by tools/profiler/profreport.py. */
+   68k and read by geiger-report. */
 struct ProfHeader
 {
     ULONG   ph_Magic;
@@ -207,7 +207,7 @@ struct ProfMark { ULONG pm_Index; char pm_Label[28]; };
  * carries an offset the host can look up in that library's symbols.
  */
 #define PRK_TARGET      0       /* a hunk of the program being profiled     */
-#define PRK_PROFILER    1       /* a hunk of Profile itself                 */
+#define PRK_PROFILER    1       /* a hunk of Geiger itself                 */
 #define PRK_LIB         2       /* the code hull of a library/device        */
 #define PRK_MEMORY      3       /* a MemHeader, for anything left over      */
 #define PRK_LIBSEG      4       /* a hunk of a library, from its seglist    */
@@ -275,7 +275,7 @@ VOID        prof_free(VOID);
 
 /*
  * Record the hunks of a seglist as the PROFILED PROGRAM, the thing the host
- * cross-checks against the executable.  Call before prof_start(); Profile
+ * cross-checks against the executable.  Call before prof_start(); Geiger
  * calls it with what LoadSeg() returned.
  */
 VOID        prof_set_target(BPTR seglist, const char *name);

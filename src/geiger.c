@@ -1,7 +1,7 @@
 /*
- * Profile, sample any AmigaOS program.
+ * Geiger, sample any AmigaOS program.
  *
- *      Profile [RATE=n] [SAMPLES=n] [CHANNEL=n] [STACK=n] [OUT=file]
+ *      Geiger [RATE=n] [SAMPLES=n] [CHANNEL=n] [STACK=n] [OUT=file]
  *              [FOLDED=file] [TOP=n] [QUIET] <program> [arguments]
  *
  * RunCommand(), NOT SystemTagList(): the host cannot reconstruct where each
@@ -10,12 +10,12 @@
  *
  * Two costs of that choice: a program that calls Exit() rather than returning
  * from main() unwinds past us and its profile is not written; and it runs in
- * THIS process, so a program reading cli_Module sees Profile's, not its own.
+ * THIS process, so a program reading cli_Module sees Geiger's, not its own.
  *
  * SPDX-License-Identifier: MIT
  */
 
-#include "prof.h"
+#include "sampler.h"
 
 #include <exec/execbase.h>
 #include <exec/memory.h>
@@ -28,6 +28,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include "compat.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -45,15 +46,15 @@ enum { OPT_RATE, OPT_SAMPLES, OPT_CHANNEL, OPT_STACK, OPT_OUT, OPT_FOLDED,
  * quotes.  TAKE IT FROM THE MAP OF THE BUILD THAT IS ABOUT TO RUN, not from a
  * number noted earlier: anything above the symbol changing size moves it, and
  * the window then reports whatever now occupies the old address as if it were
- * the thing asked for.  tools/profiler/watchoff.py does that:
+ * the thing asked for.  host/watchoff.py does that:
  *
- *   $(python3 tools/profiler/watchoff.py <map> n68k_copy_bytes)  -> 1e664 f0
+ *   $(python3 host/watchoff.py <map> n68k_copy_bytes)  -> 1e664 f0
  *   WATCH=bsdsocket.library/1e664/f0
  *
  * A PC-only profile names the callee.  When the callee is a leaf that
  * everything calls, a divide helper or a memcpy, that is not the question
  * anyone has; this records the top of the interrupted stack for samples
- * inside the range, and profreport turns those into callers.
+ * inside the range, and geiger-report turns those into callers.
  */
 static BOOL parse_watch(const char *spec, char *lib, ULONG liblen,
                         ULONG *off, ULONG *len)
@@ -84,7 +85,7 @@ static BOOL parse_watch(const char *spec, char *lib, ULONG liblen,
 /*
  * 1000 Hz on anything with a 68010 or better, 250 on a plain 68000.
  *
- * Measured, by having profspin time itself with the profiler attached and
+ * Measured, by having geigerspin time itself with the profiler attached and
  * without: 12.52 s against 13.00 s on a 14 MHz 68EC020 at 1000 Hz, and
  * 16.66 s against 17.30 s on a 7 MHz 68000 at 250 Hz.  Both 3.8%, which is
  * roughly 38 us an interrupt on the 020 and 150 us on the 68000, most of it
@@ -110,8 +111,8 @@ static VOID say(const char *fmt, ...);
 
 /*
  * LoadSeg() does not search the command path; the Shell does that before it
- * calls LoadSeg().  Doing it here is what makes `Profile List` work rather
- * than only `Profile C:List`.
+ * calls LoadSeg().  Doing it here is what makes `Geiger List` work rather
+ * than only `Geiger C:List`.
  *
  * As given first, so an absolute or relative path is never second-guessed,
  * then each directory on the Shell's own path, then C:.  A resident command is
@@ -157,8 +158,12 @@ char                         buf[256];
             (VOID)CurrentDir(olddir);
             if (seg != (BPTR)0)
             {
+                /* AddPart(), not "%s/%s": a directory ending in a colon would
+                   gain a slash, and "Work:/x" is the parent of Work:. */
+                buf[0] = '\0';
                 (VOID)NameFromLock(pe->pe_Lock, (STRPTR)buf, (LONG)sizeof(buf));
-                (VOID)sniprintf(found, (size_t)foundlen, "%s/%s", buf, name);
+                (VOID)AddPart((STRPTR)buf, (STRPTR)name, (ULONG)sizeof(buf));
+                (VOID)sniprintf(found, (size_t)foundlen, "%s", buf);
                 return(seg);
             }
         }
@@ -180,12 +185,12 @@ char                         buf[256];
  * Module attribution, on the machine, with no host tool and no symbols.
  *
  * prof.c records a named range for every hunk of the program, every hunk of
- * Profile itself, and the code hull of every library, device and resource on
+ * Geiger itself, and the code hull of every library, device and resource on
  * the machine.  That is enough to say WHICH module a sample is in without
  * knowing a single function name, which is exactly what somebody standing at a
  * real Amiga wants first: is this program's time its own, or Kickstart's, or
  * a device driver's.  Function names need the executable's symbols and stay
- * with tools/profiler/profreport.py on the host.
+ * with geiger-report on the host.
  *
  * Ranges overlap on purpose, a library's jump table and its code hull are
  * two ranges over the same module, so the narrowest containing range wins.
@@ -387,7 +392,7 @@ LONG  shown;
     {
         say("!! %s", prof_conflict());
         /*
-         * Profile allocates its channel at the normal application precedence,
+         * Geiger allocates its channel at the normal application precedence,
          * so a program that asks audio.device for the same one with a higher
          * precedence takes it, and that is the right way round.  A profiler
          * that wins the fight has changed the thing it is measuring; one that
@@ -496,7 +501,7 @@ int              i;
     rd = ReadArgs((STRPTR)TEMPLATE, opt, NULL);
     if (rd == NULL)
     {
-        PrintFault(IoErr(), (STRPTR)"Profile");
+        PrintFault(IoErr(), (STRPTR)"Geiger");
         return(RETURN_ERROR);
     }
 
@@ -536,7 +541,7 @@ int              i;
 
     if (name[0] == '\0')
     {
-        say("Profile: nothing to run");
+        say("Geiger: nothing to run");
         FreeArgs(rd);
         return(RETURN_ERROR);
     }
@@ -549,7 +554,7 @@ int              i;
         return(RETURN_ERROR);
     }
 
-    say("Profile: %s", found);
+    say("Geiger: %s", found);
 
     /* Before prof_start(), so the hunk table describes the program and is in
        the profile before a single instruction of it has run. */
@@ -559,7 +564,7 @@ int              i;
     struct CommandLineInterface *cli = (me != NULL && me->pr_CLI != (BPTR)0)
         ? (struct CommandLineInterface *)BADDR(me->pr_CLI) : NULL;
 
-        /* Our own hunks, so Profile's overhead is named as Profile's rather
+        /* Our own hunks, so Geiger's overhead is named as Geiger's rather
            than blamed on the program under test. */
         if (cli != NULL)
         {
@@ -577,28 +582,28 @@ int              i;
         if (!parse_watch((const char *)opt[OPT_WATCH], wlib, (ULONG)sizeof(wlib),
                          &woff, &wlen))
         {
-            say("Profile: WATCH wants <library>/<hexoffset>/<hexlength>");
+            say("Geiger: WATCH wants <library>/<hexoffset>/<hexlength>");
             UnLoadSeg(seg);
             FreeArgs(rd);
             return(RETURN_FAIL);
         }
         if (!prof_watch(wlib, woff, wlen, wmax))
         {
-            say("Profile: cannot watch: %s", prof_error());
+            say("Geiger: cannot watch: %s", prof_error());
             UnLoadSeg(seg);
             FreeArgs(rd);
             return(RETURN_FAIL);
         }
-        say("Profile: watching %s +$%lx for $%lx, %ld slots",
+        say("Geiger: watching %s +$%lx for $%lx, %ld slots",
             wlib, (unsigned long)woff, (unsigned long)wlen, (long)wmax);
     }
 
     if (!prof_start(samples, rate, channel))
     {
-        say("Profile: cannot sample: %s", prof_error());
+        say("Geiger: cannot sample: %s", prof_error());
         if (prof_conflict()[0] != '\0')
         {
-            say("Profile: %s", prof_conflict());
+            say("Geiger: %s", prof_conflict());
         }
         UnLoadSeg(seg);
         FreeArgs(rd);
@@ -607,11 +612,11 @@ int              i;
 
     if (prof_watch_base() == 0UL && opt[OPT_WATCH] != 0L)
     {
-        say("Profile: the watched library was not open at start; the window"
+        say("Geiger: the watched library was not open at start; the window"
             " arms when it registers");
     }
 
-    say("Profile: %s at %ld Hz, %ld sample slots (%ld KB)",
+    say("Geiger: %s at %ld Hz, %ld sample slots (%ld KB)",
         prof_source(), (long)prof_actual_rate(), (long)prof_capacity(),
         (long)(prof_capacity() * sizeof(struct ProfSample) / 1024UL));
 
@@ -622,7 +627,7 @@ int              i;
     prof_stop();
     UnLoadSeg(seg);
 
-    say("Profile: %s returned %ld", name, (long)rc);
+    say("Geiger: %s returned %ld", name, (long)rc);
 
     report(top);
 
@@ -630,19 +635,19 @@ int              i;
     {
         if (prof_write((const char *)opt[OPT_OUT]))
         {
-            say("Profile: wrote %s (%ld samples)", (const char *)opt[OPT_OUT],
+            say("Geiger: wrote %s (%ld samples)", (const char *)opt[OPT_OUT],
                 (long)prof_stored());
         }
         else
         {
-            say("Profile: could not write %s: %s", (const char *)opt[OPT_OUT],
+            say("Geiger: could not write %s: %s", (const char *)opt[OPT_OUT],
                 prof_error());
         }
     }
 
     if (opt[OPT_WATCH] != 0L)
     {
-        say("Profile: %ld caller snapshots, %ld refused (no provable stack)",
+        say("Geiger: %ld caller snapshots, %ld refused (no provable stack)",
             (long)prof_call_count(), (long)prof_call_refused_count());
     }
 
@@ -650,11 +655,11 @@ int              i;
     {
         if (write_folded((const char *)opt[OPT_FOLDED]))
         {
-            say("Profile: wrote %s", (const char *)opt[OPT_FOLDED]);
+            say("Geiger: wrote %s", (const char *)opt[OPT_FOLDED]);
         }
         else
         {
-            say("Profile: could not write %s", (const char *)opt[OPT_FOLDED]);
+            say("Geiger: could not write %s", (const char *)opt[OPT_FOLDED]);
         }
     }
 

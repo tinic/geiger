@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Profile, turn sampled PCs back into a ranked list of functions.
+"""Geiger, turn sampled PCs back into a ranked list of functions.
 
 Four things stand between a sampled address and a name, and getting any of
 them wrong produces a ranking that looks entirely reasonable and is not.
@@ -20,7 +20,7 @@ them wrong produces a ranking that looks entirely reasonable and is not.
 3. SHARED LIBRARIES.  A library's code is hunks LoadSeg() put wherever it
    liked, exactly like the program's, so it needs exactly the same treatment --
    and it is where a profile of a real application spends its time.  A library
-   that tells the profiler where its seglist is (prof.h) gets its hunk bases
+   that tells the profiler where its seglist is (sampler.h) gets its hunk bases
    recorded, and --lib then does 1 and 2 over again against the library's own
    file.  Without that a sample in a library can only be named by module.
 
@@ -33,16 +33,14 @@ them wrong produces a ranking that looks entirely reasonable and is not.
    is the honest answer.  The NDK's lvo/*.i files turn the offset into a name.
 
 Usage:
-    tools/profiler/profreport.py spin.prof \\
-        --exe build/p20/tools/profiler/profspin \\
-        --map build/p20/tools/profiler/profspin.map \\
-        --objdir build/p20/tools/profiler \\
+    geiger-report spin.prof \\
+        --exe build/geigerspin \\
+        --map build/geigerspin.map \\
+        --objdir build/obj \\
         --folded spin.folded --trace spin.json
 
-    tools/profiler/profreport.py fitz.prof --ndk "$AMIGA_NDK" \\
-        --lib exe=build/cm/src/bsdsocket/bsdsocket.library,\\
-map=build/cm/src/bsdsocket/bsdsocket.library.map,\\
-objdir=build/cm/src/bsdsocket
+    geiger-report app.prof --ndk "$AMIGA_NDK" \\
+        --lib exe=build/my.library,map=build/my.library.map,objdir=build/obj
 
 SPDX-License-Identifier: MIT
 """
@@ -85,13 +83,13 @@ LVO_WINDOW = 12 * 1024
 
 
 def die(msg):
-    sys.stderr.write("profreport: %s\n" % msg)
+    sys.stderr.write("geiger-report: %s\n" % msg)
     sys.exit(1)
 
 
 # ------------------------------------------------------------ the profile --
 
-class Profile:
+class Geiger:
     def __init__(self, path):
         with open(path, "rb") as fh:
             blob = fh.read()
@@ -924,7 +922,7 @@ class Resolver:
         if rng is not None:
             lo, _hi, kind, name = rng
             if kind == PRK_PROFILER:
-                return ("Profile+$%x" % (pc - lo), "Profile (the profiler)")
+                return ("Geiger+$%x" % (pc - lo), "Geiger (the profiler)")
             return ("%s+$%x" % (name, pc - lo), name)
 
         return ("$%08x" % pc, "unattributed")
@@ -1125,7 +1123,7 @@ def write_trace(path, prof, res, samples, times):
 def check_contain(prof, res, samples, path):
     """Verify the sampler against a program whose byte ranges are known.
 
-    tools/profiler/profspin writes this file: the exact [start, end) of each of
+    geigerspin writes this file: the exact [start, end) of each of
     its assembly kernels, from the linker's own labels, and the wall clock it
     measured in each phase.  Two questions, and both have to hold.
 
@@ -1326,7 +1324,7 @@ def main():
                                      "flamegraph.pl, inferno)")
     ap.add_argument("--trace", help="write Chrome Trace Event JSON here "
                                     "(Perfetto, speedscope)")
-    ap.add_argument("--contain", help="verify against a profspin ranges file")
+    ap.add_argument("--contain", help="verify against a geigerspin ranges file")
     ap.add_argument("--lib", action="append", default=[], metavar="SPEC",
                     help="a shared library to name functions in, as "
                          "exe=<file>,map=<file>,objdir=<dir>[,name=<what it "
@@ -1337,7 +1335,7 @@ def main():
 
     _NDK[0] = args.ndk
 
-    prof = Profile(args.profile)
+    prof = Geiger(args.profile)
     exe_unresolved = set()
     symtab = (build_symbol_table(args.nm, args.mapfile, args.objdir,
                                  exe_unresolved)
@@ -1408,7 +1406,7 @@ def main():
     # THE GATE.  An object the map names but that nothing could find is not a
     # cosmetic gap: every static inside it is missing from the table, so its
     # samples fall through to the nearest preceding global and the ranking
-    # that results is plausible and wrong.  This is the failure profreport's
+    # that results is plausible and wrong.  This is the failure geiger-report's
     # own header has warned about since it was written, and warning was not
     # enough -- it was rediscovered from scratch, twice, by reading a
     # twenty-byte strlen at 27% of a file transfer as a real result.
