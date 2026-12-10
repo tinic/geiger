@@ -1516,7 +1516,7 @@ GRAPH_KINDS = [
     # kind,          label,                         light,     dark
     ("program",      "the program",                 "#257de0", "#338ced"),
     ("library",      "libraries and devices",       "#f47230", "#e76624"),
-    ("kickstart",    "Kickstart and Exec",          "#00b894", "#00a888"),
+    ("kickstart",    "Exec, the kernel",            "#00b894", "#00a888"),
     ("idle",         "idle",                        "#c9c9c9", "#4a4a4a"),
     ("unattributed", "unattributed",                "#9a9a9a", "#6e6e6e"),
     ("task",         "task",                        "#e6e6e6", "#2e2e2e"),

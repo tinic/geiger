@@ -129,7 +129,7 @@ int main(void)
 {
 struct RDArgs *rd;
 LONG           opt[OPT_COUNT];
-ULONG          scale = 1UL;
+ULONG          scale = 0UL;
 ULONG          p, i, t0;
 BPTR           fh;
 char           line[128];
@@ -172,6 +172,43 @@ char           line[128];
         }
     }
 
+    /*
+     * With no SCALE= the kernels size themselves to the machine: a 7 MHz
+     * 68000 and an Emu68 PiStorm differ by a factor of several hundred, and a
+     * test that needs a hand-tuned number per machine is a test people skip.
+     * spin_c is timed on growing runs until one lasts 200 ms, and the scale
+     * then makes its phase about 400 ms, so the whole run is a few seconds.
+     * The calibration runs IN spin_c, so its time is added to spin_c's:
+     * every sample it drew is accounted for and the shares stay exact.
+     */
+    if (scale == 0UL)
+    {
+    ULONG k = 1UL, took = 0UL;
+
+        for (;;)
+        {
+            t0 = now_ms();
+            spin_c(reps[2] * k);
+            took = now_ms() - t0;
+            ms[2] += took;
+            if (took >= 200UL || k >= 0x10000UL)
+            {
+                break;
+            }
+            k *= 2UL;
+        }
+        scale = (took == 0UL) ? k : (400UL * k + took - 1UL) / took;
+        if (scale < 1UL)
+        {
+            scale = 1UL;
+        }
+        if (scale > 0xFFFFFFFFUL / reps[0])
+        {
+            scale = 0xFFFFFFFFUL / reps[0];
+        }
+        Printf((STRPTR)"geigerspin: calibrated, SCALE=%ld\n", (long)scale);
+    }
+
     for (p = 0UL; p < PHASES; p++)
     {
         t0 = now_ms();
@@ -194,7 +231,7 @@ char           line[128];
                 }
                 break;
         }
-        ms[p] = now_ms() - t0;
+        ms[p] += now_ms() - t0;
     }
 
     if (opt[OPT_RANGES] != 0L)
