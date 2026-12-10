@@ -36,11 +36,12 @@
 
 #define TEMPLATE \
     "RATE/K/N,SAMPLES/K/N,CHANNEL/K/N,STACK/K/N,OUT/K,FOLDED/K,TOP/K/N," \
-    "WATCH/K,WATCHMAX/K/N,ATTACH/K,SYSTEM/S,SECONDS/K/N,QUIET/S,COMMAND/F"
+    "WATCH/K,WATCHMAX/K/N,ATTACH/K,SYSTEM/S,SECONDS/K/N,CALLS/K/N," \
+    "CALLSCAN/K/N,QUIET/S,COMMAND/F"
 
 enum { OPT_RATE, OPT_SAMPLES, OPT_CHANNEL, OPT_STACK, OPT_OUT, OPT_FOLDED,
        OPT_TOP, OPT_WATCH, OPT_WATCHMAX, OPT_ATTACH, OPT_SYSTEM, OPT_SECONDS,
-       OPT_QUIET, OPT_COMMAND, OPT_COUNT };
+       OPT_CALLS, OPT_CALLSCAN, OPT_QUIET, OPT_COMMAND, OPT_COUNT };
 
 /*
  * WATCH=<library>/<hex offset>/<hex length>
@@ -295,9 +296,9 @@ const char *f;
 
 /* -------------------------------------------------------------- the report -- */
 
-#define MAX_BUCKETS 256
+#define MAX_BUCKETS 512
 
-static char  bname[MAX_BUCKETS][72];
+static char  bname[MAX_BUCKETS][240];
 static ULONG bcount[MAX_BUCKETS];
 static ULONG nbuckets;
 
@@ -560,8 +561,9 @@ LONG  shown;
 static BOOL write_folded(const char *path)
 {
 BPTR  fh;
-ULONG i, stored = prof_stored();
+ULONG i, stored = prof_stored(), depth = 0UL;
 const struct ProfSample *s = prof_buffer();
+const ULONG *stk;
 
     fh = Open((STRPTR)path, MODE_NEWFILE);
     if (fh == (BPTR)0)
@@ -575,12 +577,46 @@ const struct ProfSample *s = prof_buffer();
         bcount[i] = 0UL;
     }
 
+    stk = prof_stack_buffer(&depth);
+    if (stk != NULL && prof_stack_scanned())
+    {
+        stk = NULL;     /* a copied stack needs the host to pick it apart */
+    }
+
     for (i = 0UL; i < stored; i++)
     {
     const struct ProfRange *r = find_range(s[i].ps_PC);
-    char line[80], fbuf[40];
+    char line[240], fbuf[40];
 
-        if (r != NULL && r->pr_Kind == PRK_TARGET && have_syms)
+        if (stk != NULL && (s[i].ps_SR & 0x2000U) == 0U && stk[i * depth] != 0UL)
+        {
+        LONG  d, n = 0L;
+        int   at;
+
+            /* Outermost caller first, as folded stacks are written.  Each
+               return address is looked up two bytes back, inside the call
+               instruction, so a call that is a function's last instruction
+               is not named after the function that follows it. */
+            while (n < (LONG)depth && stk[i * depth + (ULONG)n] != 0UL)
+            {
+                n++;
+            }
+            at = sniprintf(line, sizeof(line), "task");
+            for (d = n - 1L; d >= 0L && at < (int)sizeof(line) - 1; d--)
+            {
+            ULONG                   ret = stk[i * depth + (ULONG)d] - 2UL;
+            const struct ProfRange *rr  = find_range(ret);
+
+                at += sniprintf(line + at, sizeof(line) - (size_t)at, ";%s",
+                                sample_name(rr, ret, fbuf, sizeof(fbuf)));
+            }
+            if (at < (int)sizeof(line) - 1)
+            {
+                (VOID)sniprintf(line + at, sizeof(line) - (size_t)at, ";%s",
+                                sample_name(r, s[i].ps_PC, fbuf, sizeof(fbuf)));
+            }
+        }
+        else if (r != NULL && r->pr_Kind == PRK_TARGET && have_syms)
         {
             (VOID)sniprintf(line, sizeof(line), "%s;%s;%s",
                             (s[i].ps_SR & 0x2000U) != 0U ? "interrupt" : "task",
@@ -597,7 +633,7 @@ const struct ProfSample *s = prof_buffer();
 
     for (i = 0UL; i < nbuckets; i++)
     {
-    char line[96];
+    char line[264];
     int  n;
 
         n = (int)sniprintf(line, sizeof(line), "%s %ld\n", bname[i],
@@ -1146,6 +1182,22 @@ int              i;
         }
         say("Geiger: watching %s +$%lx for $%lx, %ld slots",
             wlib, (unsigned long)woff, (unsigned long)wlen, (long)wmax);
+    }
+
+    if (opt[OPT_CALLS] != 0L && opt[OPT_CALLSCAN] != 0L)
+    {
+        say("Geiger: CALLS= or CALLSCAN=, not both");
+        if (seg != (BPTR)0) { UnLoadSeg(seg); }
+        FreeArgs(rd);
+        return(RETURN_ERROR);
+    }
+    if (opt[OPT_CALLS] != 0L)
+    {
+        prof_set_stacks((ULONG)*(LONG *)opt[OPT_CALLS], FALSE);
+    }
+    else if (opt[OPT_CALLSCAN] != 0L)
+    {
+        prof_set_stacks((ULONG)*(LONG *)opt[OPT_CALLSCAN], TRUE);
     }
 
     if (!prof_start(samples, rate, channel))

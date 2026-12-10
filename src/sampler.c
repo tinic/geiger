@@ -219,6 +219,15 @@ static ULONG                prof_nlibsegs, prof_maxlibsegs;
  * stays in, at the cost of one compare per sample.
  */
 ULONG                       prof_watch_lo;
+/* The call stack, read by vector.S: longwords per sample (0 = off), whether
+   to copy the stack rather than walk frames, and the write cursor. */
+ULONG                       prof_stk_depth;
+ULONG                       prof_stk_scan;
+ULONG                       prof_stk_next;
+static ULONG               *prof_stk;
+static ULONG                prof_stksize;
+static ULONG                prof_want_depth;
+static BOOL                 prof_want_scan;
 ULONG                       prof_watch_hi;
 ULONG                       prof_call_next;
 ULONG                       prof_call_limit;
@@ -1192,6 +1201,20 @@ const struct ProfMark *prof_mark_table(ULONG *count)
     return(prof_marks);
 }
 
+VOID prof_set_stacks(ULONG depth, BOOL scan)
+{
+    prof_want_depth = (depth > PROF_MAX_STACK) ? PROF_MAX_STACK : depth;
+    prof_want_scan  = scan;
+}
+
+BOOL prof_stack_scanned(VOID) { return((BOOL)(prof_stk_scan != 0UL)); }
+
+const ULONG *prof_stack_buffer(ULONG *depth)
+{
+    *depth = (prof_stk != NULL) ? prof_stksize / prof_max / 4UL : 0UL;
+    return(prof_stk);
+}
+
 const struct ProfTask *prof_task_table(ULONG *count)
 {
     *count = prof_ntasks;
@@ -1468,6 +1491,16 @@ int              pass;
     return(TRUE);
 }
 
+static VOID prof_free_stacks(VOID)
+{
+    prof_stk_depth = 0UL;               /* disarm before the memory goes */
+    if (prof_stk != NULL)
+    {
+        FreeMem(prof_stk, prof_stksize);
+        prof_stk = NULL;
+    }
+}
+
 BOOL prof_start(ULONG max_samples, ULONG rate_hz, ULONG channel)
 {
 struct ExecBase *eb = (struct ExecBase *)SysBase;
@@ -1521,7 +1554,8 @@ BOOL             claimed = FALSE;
      * that can be taken without changing the answer.
      */
     avail = AvailMem(MEMF_ANY);
-    cap   = (avail / 3UL) / (ULONG)sizeof(struct ProfSample);
+    cap   = (avail / 3UL) /
+            ((ULONG)sizeof(struct ProfSample) + prof_want_depth * 4UL);
     /* With no SAMPLES= the default is ten minutes at the rate, which is
        9.6 MB at 1000 Hz: enough for nearly any run, and not a third of a
        2 GB PiStorm's memory taken because it happened to be free. */
@@ -1553,6 +1587,24 @@ BOOL             claimed = FALSE;
         return(FALSE);
     }
     prof_max   = max_samples;
+
+    prof_stk_depth = 0UL;
+    if (prof_want_depth != 0UL)
+    {
+        prof_stksize = max_samples * prof_want_depth * 4UL;
+        prof_stk = (ULONG *)AllocMem(prof_stksize, MEMF_ANY | MEMF_CLEAR);
+        if (prof_stk == NULL)
+        {
+            FreeMem(prof_buf, prof_bufsize);
+            prof_buf = NULL;
+            prof_free_tables();
+            prof_err = "no memory for the call stacks";
+            return(FALSE);
+        }
+        prof_stk_next  = (ULONG)prof_stk;
+        prof_stk_scan  = prof_want_scan ? 1UL : 0UL;
+        prof_stk_depth = prof_want_depth;   /* armed: vector.S reads it */
+    }
     prof_next  = (ULONG)prof_buf;
     prof_limit = (ULONG)prof_buf + prof_bufsize;
 
@@ -1637,6 +1689,7 @@ BOOL             claimed = FALSE;
         prof_watchdog_stop();
         FreeMem(prof_buf, prof_bufsize);
         prof_buf = NULL;
+        prof_free_stacks();
         prof_free_tables();
         if (prof_err[0] == '\0')
         {
@@ -1661,7 +1714,12 @@ BOOL             claimed = FALSE;
 
     /* Discard the probe's own samples and restart the watchdog's clock, so
        everything reported describes the run and not the setup. */
+    /* Both cursors together, or the stacks fall out of step with the samples
+       by however many interrupts land between the two stores. */
+    Disable();
     prof_next     = (ULONG)prof_buf;
+    prof_stk_next = (ULONG)prof_stk;
+    Enable();
     prof_hits     = 0UL;
     prof_dropped  = 0UL;
     prof_ownticks = 0UL;
@@ -1710,6 +1768,7 @@ VOID prof_free(VOID)
         FreeMem(prof_buf, prof_bufsize);
         prof_buf = NULL;
     }
+    prof_free_stacks();
     prof_free_tables();
 }
 
@@ -1769,6 +1828,8 @@ BOOL              ok;
     hdr.ph_CallWords   = (ULONG)PROF_CALL_WORDS;
     hdr.ph_WatchLo     = prof_watch_lo;
     hdr.ph_WatchHi     = prof_watch_hi;
+    hdr.ph_StackDepth  = (prof_stk != NULL) ? prof_stksize / prof_max / 4UL : 0UL;
+    hdr.ph_StackMode   = prof_stk_scan;
 
     if ((eb->AttnFlags & AFF_68010) != 0) { hdr.ph_Flags |= PROFF_FMTVALID; }
     if (prof_dropped != 0UL)              { hdr.ph_Flags |= PROFF_OVERFLOW; }
@@ -1812,6 +1873,12 @@ BOOL              ok;
     ok &= prof_put(fh, prof_libsegs, prof_nlibsegs * (ULONG)sizeof(struct ProfLibSeg));
     /* And the caller snapshots after those, for the same reason. */
     ok &= prof_put(fh, prof_calls, prof_ncalls * (ULONG)sizeof(struct ProfCall));
+    /* Version 4: a stack of ph_StackDepth longwords for every sample, in
+       sample order, last of all. */
+    if (prof_stk != NULL)
+    {
+        ok &= prof_put(fh, prof_stk, stored * hdr.ph_StackDepth * 4UL);
+    }
 
     Close(fh);
 

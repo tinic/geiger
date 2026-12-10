@@ -33,7 +33,7 @@ LDFLAGS += $(CPU) -noixemul -Wl,--gc-sections
 
 LIB_OBJ := $(B)/obj/sampler.o $(B)/obj/vector.o
 
-all: $(B)/Geiger $(B)/geigerspin $(B)/geigerexit $(B)/libgeiger.a
+all: $(B)/Geiger $(B)/geigerspin $(B)/geigerexit $(B)/geigerchain $(B)/geigerchain-nofp $(B)/libgeiger.a
 
 $(B)/obj/%.o: src/%.c src/sampler.h src/symbols.h src/compat.h | $(B)/obj
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -41,6 +41,13 @@ $(B)/obj/%.o: src/%.S | $(B)/obj
 	$(CC) $(ASFLAGS) -c $< -o $@
 $(B)/obj/geigerspin.o: test/geigerspin.c | $(B)/obj
 	$(CC) $(CFLAGS) -c $< -o $@
+# Frame pointers and no inlining: the chains are what is being tested.
+$(B)/obj/geigerchain.o: test/geigerchain.c | $(B)/obj
+	$(CC) $(CFLAGS) -O1 -fno-omit-frame-pointer -fno-inline -fno-optimize-sibling-calls -c $< -o $@
+# The same chains with no frame pointer, as release builds are: CALLSCAN= has
+# to find them without one.
+$(B)/obj/geigerchain-nofp.o: test/geigerchain.c | $(B)/obj
+	$(CC) $(CFLAGS) -O1 -fomit-frame-pointer -fno-inline -fno-optimize-sibling-calls -c $< -o $@
 $(B)/obj/geigerexit.o: test/geigerexit.c | $(B)/obj
 	$(CC) $(CFLAGS) -c $< -o $@
 $(B)/obj/geigerspin_s.o: test/geigerspin.S | $(B)/obj
@@ -54,6 +61,10 @@ $(B)/libgeiger.a: $(LIB_OBJ)
 $(B)/Geiger: $(B)/obj/geiger.o $(B)/obj/symbols.o $(B)/libgeiger.a
 	$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $(B)/obj/geiger.o $(B)/obj/symbols.o -L$(B) -lgeiger
 $(B)/geigerspin: $(B)/obj/geigerspin.o $(B)/obj/geigerspin_s.o
+	$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+$(B)/geigerchain: $(B)/obj/geigerchain.o
+	$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+$(B)/geigerchain-nofp: $(B)/obj/geigerchain-nofp.o
 	$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
 $(B)/geigerexit: $(B)/obj/geigerexit.o
 	$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^

@@ -61,9 +61,13 @@ struct ProfSample
    AFTER the samples and counted by a header field that was reserved and zero
    in version 2, so a version-2 file read by this reader has none and a
    version-3 file read by an older one is exactly a version-2 file with bytes
-   after the end.  Neither can misread the other's records. */
+   after the end.  Neither can misread the other's records.
+
+   Version 4 adds call stacks.  The header grows by four longwords, so a
+   reader must take the header size from the version, and the stacks follow
+   everything else. */
 #define PROF_MAGIC      0x41505232UL
-#define PROF_VERSION    3UL
+#define PROF_VERSION    4UL
 
 #define PROFF_FMTVALID  0x00000001UL    /* CPU is 68010+, ps_Format means it  */
 #define PROFF_OVERFLOW  0x00000002UL    /* buffer filled; samples were lost   */
@@ -104,6 +108,12 @@ struct ProfHeader
     ULONG   ph_CallWords;   /* stack longwords per snapshot                  */
     ULONG   ph_WatchLo;     /* the watched range, as it was at run time      */
     ULONG   ph_WatchHi;
+    /* Version 4.  The header is longer from here on, so a reader takes the
+       version first and the header size from it. */
+    ULONG   ph_StackDepth;  /* longwords of call stack per sample, 0 = none  */
+    ULONG   ph_StackMode;   /* 0: return addresses from the frame-pointer
+                               chain; 1: the top of the stack, copied        */
+    ULONG   ph_Reserved[2];
 };
 
 /* The profiled program's hunks, in load order, which is the order they appear
@@ -262,6 +272,16 @@ struct ProfWindow
 
 BOOL        prof_start(ULONG max_samples, ULONG rate_hz, ULONG channel);
 
+/*
+ * Record a call stack with every sample, `depth` longwords of it (at most
+ * PROF_MAX_STACK).  scan FALSE: the return addresses of the frame-pointer
+ * chain (a5).  scan TRUE: the top of the stack, copied, for the host to pick
+ * return addresses out of.  Call before prof_start(); depth 0 turns it off.
+ */
+#define PROF_MAX_STACK  32UL
+
+VOID        prof_set_stacks(ULONG depth, BOOL scan);
+
 /* Stop the timer and restore the autovector.  Idempotent. */
 VOID        prof_stop(VOID);
 
@@ -320,6 +340,10 @@ const struct ProfMark   *prof_mark_table(ULONG *count);
 const struct ProfRange  *prof_range_table(ULONG *count);
 /* Every task seen, with its name: ps_Task in a sample is one of these. */
 const struct ProfTask   *prof_task_table(ULONG *count);
+
+/* The call stacks, *depth longwords per sample in sample order, or NULL. */
+const ULONG             *prof_stack_buffer(ULONG *depth);
+BOOL                     prof_stack_scanned(VOID);
 
 /* Samples whose frame was not format $0.  Must be zero on a 68010 and up;
    always zero on a 68000, where there is no format word to read. */

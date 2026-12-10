@@ -66,6 +66,90 @@ _prof_vector:
         move.l  a0,_prof_next
 
 | ---------------------------------------------------------------------------
+| The call stack.  Disarmed unless Geiger was asked for CALLS= or CALLSCAN=,
+| and then exactly _prof_stk_depth longwords per sample, zero-padded, so the
+| stack buffer stays in step with the sample buffer by index.
+|
+| Only for a task interrupted in USER mode, whose stack Exec describes: every
+| address read is first proven to lie between tc_SPLower and tc_SPUpper,
+| because a bad read here is a bus error at level 4.  Supervisor samples (an
+| interrupt handler, Exec itself) record no stack.
+|
+| CALLS= walks the frame-pointer chain.  On AmigaOS the frame pointer is a5,
+| still the interrupted value here because nothing above touched it: 0(a5) is
+| the caller's a5 and 4(a5) the return address.  The walk stops at the first
+| frame that is odd, outside the stack, or not above the one before it, so a
+| function built without a frame pointer ends the chain rather than inventing
+| one.  The host checks every return address against the call instruction
+| that must precede it.
+|
+| CALLSCAN= copies the top of the stack instead, for code built with
+| -fomit-frame-pointer; the host picks the return addresses out of it.
+| ---------------------------------------------------------------------------
+        move.l  _prof_stk_depth,d0
+        beq     .Lprof_nostk
+        movem.l d2-d4/a2,sp@-           | 16 more: the frame is now at sp@(32)
+        move.l  _prof_stk_next,a0
+        move.l  d0,d2                   | d2 = longwords still to write
+        move.w  sp@(32),d1              | SR
+        btst    #13,d1
+        bne     .Lstk_fill              | supervisor: nothing to record
+        move.l  _prof_taskptr,a1
+        move.l  a1@,d1                  | SysBase->ThisTask
+        beq     .Lstk_fill
+        move.l  d1,a1
+        move.l  a1@(58),d3              | d3 = tc_SPLower
+        move.l  a1@(62),d4              | d4 = tc_SPUpper
+        tst.l   _prof_stk_scan
+        bne     .Lstk_scan
+
+        move.l  a5,d1                   | the interrupted frame pointer
+.Lstk_fp:
+        btst    #0,d1
+        bne     .Lstk_fill
+        cmp.l   d3,d1
+        bcs     .Lstk_fill              | below the stack
+        move.l  d4,d0
+        subq.l  #8,d0
+        cmp.l   d0,d1
+        bhi     .Lstk_fill              | both longwords must lie inside it
+        move.l  d1,a2
+        move.l  a2@(4),a0@+             | the return address
+        subq.l  #1,d2
+        beq     .Lstk_done
+        move.l  a2@,d0                  | the caller's frame
+        cmp.l   d1,d0
+        bls     .Lstk_fill              | not above this one: the chain ends
+        move.l  d0,d1
+        bra     .Lstk_fp
+
+.Lstk_scan:
+        move.l  usp,a2
+        move.l  a2,d1
+        btst    #0,d1
+        bne     .Lstk_fill
+        cmp.l   d3,d1
+        bcs     .Lstk_fill
+.Lstk_copy:
+        move.l  a2,d1
+        addq.l  #4,d1
+        cmp.l   d4,d1
+        bhi     .Lstk_fill              | the next longword would cross SPUpper
+        move.l  a2@+,a0@+
+        subq.l  #1,d2
+        bne     .Lstk_copy
+        bra     .Lstk_done
+
+.Lstk_fill:
+        clr.l   a0@+
+        subq.l  #1,d2
+        bne     .Lstk_fill
+.Lstk_done:
+        move.l  a0,_prof_stk_next
+        movem.l sp@+,d2-d4/a2           | the frame is back at sp@(16)
+.Lprof_nostk:
+
+| ---------------------------------------------------------------------------
 | The caller window.  Disarmed unless Geiger was asked for one, and then it
 | is one compare against a PC already in a register.
 |

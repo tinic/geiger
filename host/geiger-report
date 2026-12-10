@@ -57,6 +57,7 @@ import time
 from collections import defaultdict
 
 HDR = struct.Struct(">28L")
+HDR4 = struct.Struct(">4L")      # version 4 appends these to the header
 SEG = struct.Struct(">2L")
 LIB = struct.Struct(">L2H32s")
 LVO = struct.Struct(">L2H")
@@ -118,12 +119,22 @@ class Geiger:
         self.watch_lo = f[26]
         self.watch_hi = f[27]
 
+        # Version 4: call stacks, and a longer header.
+        self.stack_depth = self.stack_mode = 0
+        hdr_size = HDR.size
+        if self.version >= 4:
+            if len(blob) < HDR.size + HDR4.size:
+                die("%s: too short for a version-4 header" % path)
+            self.stack_depth, self.stack_mode, _r0, _r1 = \
+                HDR4.unpack_from(blob, HDR.size)
+            hdr_size += HDR4.size
+
         if self.magic != PROF_MAGIC:
             die("%s: bad magic $%08x, tests/perf/prof writes a different, "
                 "older format ('APRF'); use tools/prof-report.py for those"
                 % (path, self.magic))
 
-        off = HDR.size
+        off = hdr_size
 
         def take(sfmt, n):
             nonlocal off
@@ -154,6 +165,12 @@ class Geiger:
             self.calls = take(CALL, self.ncalls)
         else:
             self.calls = []
+        # Version 4, last: one stack of stack_depth longwords per sample.
+        if self.stack_depth:
+            STK = struct.Struct(">%dL" % self.stack_depth)
+            self.stacks = take(STK, self.stored)
+        else:
+            self.stacks = []
 
         # The one integrity check that costs nothing: every section is a fixed
         # record size times a count in the header, so the file has exactly one
@@ -165,13 +182,16 @@ class Geiger:
                 "this reader disagree about a record size" % (path, off, len(blob)))
 
     def phase(self, name):
-        """Samples between mark `name` and the next mark."""
+        """Samples between mark `name` and the next mark.  phase_start is the
+        index of the first, for pairing a sample with its stack."""
+        self.phase_start = 0
         if name is None:
             return self.samples
         for i, (idx, label) in enumerate(self.marks):
             if label == name:
                 end = (self.marks[i + 1][0] if i + 1 < len(self.marks)
                        else len(self.samples))
+                self.phase_start = idx
                 return self.samples[idx:end]
         die("no phase %r; have %s" %
             (name, ", ".join(m[1] for m in self.marks)))
@@ -819,6 +839,60 @@ class Resolver:
             return "confirmed" if want_lo <= target < want_hi else None
         return None
 
+    def verify_return(self, pc):
+        """Is pc a return address?  "call" (a call instruction precedes it),
+        "nocall" (the code is known and nothing calls to here), or "unknown"
+        (no file for that code, e.g. Kickstart, so it cannot be checked)."""
+        got = self.lib_link_time(pc)
+        if got is not None:
+            libidx, hunk, off = got
+        else:
+            hunk, off = self.link_time(pc)
+            if hunk is None:
+                return "unknown"
+            libidx = None
+        code = self._code_for(libidx, hunk)
+        if not code:
+            return "unknown"
+        for back in (6, 4, 2):
+            ok, _target = call_target(code, off - back, off)
+            if ok:
+                return "call"
+        return "nocall"
+
+    def call_chain(self, words, scanned):
+        """The callers of one sample, innermost first, as return addresses.
+
+        A frame-pointer stack (scanned False) is a chain the Amiga already
+        walked: each frame was inside the task's stack and above the one
+        before.  Here every return address is also checked against the code:
+        an address with no call before it ends the chain, because a frame
+        that is not a frame makes every one above it fiction.  Kickstart has
+        no file to check against, so a return into it is kept.
+
+        A copied stack (scanned True) is just longwords.  Only addresses with
+        a call instruction before them count, and the unverifiable ones are
+        skipped rather than trusted: in a copy, a stale pointer into ROM looks
+        exactly like a return address.
+        """
+        out = []
+        for w in words:
+            if w == 0:
+                if scanned:
+                    continue
+                break
+            if w & 1:
+                if scanned:
+                    continue
+                break
+            v = self.verify_return(w)
+            if v == "nocall" or (scanned and v != "call"):
+                if scanned:
+                    continue
+                break
+            out.append(w)
+        return out
+
     def lib_link_time(self, pc):
         """(library index, hunk, offset) for a PC inside a library's hunks."""
         i = bisect.bisect_right(self._lib_lo, pc) - 1
@@ -1035,16 +1109,88 @@ def folded_stacks(prof, res, samples):
     inferno without any of them being told it is synthetic.
     """
     out = defaultdict(int)
-    for pc, sr, _fmt, task, _t in samples:
+    base = getattr(prof, "phase_start", 0)
+    for k, (pc, sr, _fmt, task, _t) in enumerate(samples):
         name, module, _halted = res.resolve_sample(pc, sr)
-        stack = ";".join((
-            prof.tasks.get(task, "$%08x" % task),
-            "interrupt" if sr & 0x2000 else "task",
-            module,
-            name,
-        ))
+        chain = sample_chain(prof, res, base + k)
+        if chain:
+            # Real call stacks: the callers, outermost first, then the
+            # function the sample is in.  Each return address is named two
+            # bytes back, inside its call instruction, so a call that ends a
+            # function is not named after the next one.
+            frames = [res.resolve(w - 2)[0] for w in reversed(chain)]
+            stack = ";".join([prof.tasks.get(task, "$%08x" % task),
+                              "interrupt" if sr & 0x2000 else "task"]
+                             + frames + [name])
+        else:
+            stack = ";".join((
+                prof.tasks.get(task, "$%08x" % task),
+                "interrupt" if sr & 0x2000 else "task",
+                module,
+                name,
+            ))
         out[stack] += 1
     return out
+
+
+def sample_chain(prof, res, index):
+    """Return addresses of the callers of sample `index`, innermost first,
+    or [] when the profile has no stacks or this sample has none."""
+    if not prof.stacks or index >= len(prof.stacks):
+        return []
+    if prof.samples[index][1] & 0x2000:     # supervisor: none recorded
+        return []
+    return res.call_chain(prof.stacks[index], prof.stack_mode == 1)
+
+
+def check_stacks(prof, res, samples, expects):
+    """--expect-stack leaf<caller<caller..., repeatable.
+
+    Every sample in the leaf must carry one of the expected chains, its
+    callers directly above it in that order.  A few percent may not: a sample
+    in the leaf's first instructions, before its LINK, sees its caller's
+    frame and so misses one caller.  Anything over five percent is a stack
+    walk that is wrong, and fails.
+    """
+    def norm(n):
+        return n.lstrip("_")
+
+    wants = [[norm(x) for x in e.split("<")] for e in expects]
+    leaves = {w[0] for w in wants}
+    base = getattr(prof, "phase_start", 0)
+    total = 0
+    hits = defaultdict(int)
+    for k, (pc, sr, _fmt, _task, _t) in enumerate(samples):
+        name = norm(res.resolve(pc)[0])
+        if name not in leaves:
+            continue
+        total += 1
+        callers = [norm(res.resolve(w - 2)[0])
+                   for w in sample_chain(prof, res, base + k)]
+        for w in wants:
+            if w[0] == name and callers[:len(w) - 1] == w[1:]:
+                hits["<".join(w)] += 1
+                break
+        else:
+            hits[None] += 1
+
+    print()
+    print("call stacks against what the program is known to do")
+    print("-" * 64)
+    for w in wants:
+        key = "<".join(w)
+        print("  %-44s %6d %5.1f%%" % (key, hits[key],
+                                       100.0 * hits[key] / max(1, total)))
+    bad = hits[None]
+    print("  %-44s %6d %5.1f%%" % ("(neither)", bad, 100.0 * bad / max(1, total)))
+    print("-" * 64)
+    if total == 0:
+        print("stacks: FAIL, no sample landed in %s" % ", ".join(sorted(leaves)))
+        return False
+    ok = bad * 100 <= total * 5
+    print("stacks: %s, %d samples in the leaf, %.1f%% on no expected chain"
+          % ("PASS" if ok else "FAIL", total, 100.0 * bad / total))
+    return ok
 
 
 def write_folded(path, folded):
@@ -1325,6 +1471,10 @@ def main():
     ap.add_argument("--trace", help="write Chrome Trace Event JSON here "
                                     "(Perfetto, speedscope)")
     ap.add_argument("--contain", help="verify against a geigerspin ranges file")
+    ap.add_argument("--expect-stack", action="append", default=[],
+                    metavar="LEAF<CALLER<...",
+                    help="check the call stacks of samples in LEAF (repeatable; "
+                         "geigerchain's self-test)")
     ap.add_argument("--lib", action="append", default=[], metavar="SPEC",
                     help="a shared library to name functions in, as "
                          "exe=<file>,map=<file>,objdir=<dir>[,name=<what it "
@@ -1707,10 +1857,20 @@ def main():
         print("wrote %s, %d events.  Drop it on ui.perfetto.dev or "
               "speedscope.app." % (args.trace, n))
 
-    if args.contain:
-        return 1 if check_contain(prof, res, samples, args.contain) else 0
+    rc = 0
+    if args.expect_stack:
+        if not prof.stacks:
+            print()
+            print("stacks: FAIL, the profile has no call stacks (run with CALLS=n)")
+            rc = 1
+        elif not check_stacks(prof, res, samples, args.expect_stack):
+            rc = 1
 
-    return 0
+    if args.contain:
+        if not check_contain(prof, res, samples, args.contain):
+            rc = 1
+
+    return rc
 
 
 if __name__ == "__main__":

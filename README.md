@@ -6,6 +6,14 @@ Geiger, a sampling profiler for AmigaOS/m68k
     Geiger ATTACH=<task or command> [SECONDS=n] [options]
     Geiger SYSTEM [SECONDS=n] [options]
 
+Call stacks: CALLS=n records up to n callers per sample by walking the
+frame-pointer chain (code built with frame pointers: a5 on AmigaOS);
+CALLSCAN=n copies the top n longwords of the stack instead, for code built
+with -fomit-frame-pointer, and geiger-report keeps only the words that a call
+instruction returns to.  In a copied stack a stale return address left in an
+uninitialised local can appear as an extra caller; the frame-pointer walk
+cannot invent one.  FOLDED= and geiger-report --folded then hold real stacks.
+
 The report on the Amiga names functions inside the program from its own
 symbol hunks (the nearest global symbol; geiger-report on the host also names
 static functions).  ATTACH and SYSTEM add a table by task and stop at Ctrl-C,
