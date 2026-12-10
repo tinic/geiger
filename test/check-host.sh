@@ -106,6 +106,34 @@ q = json.load(open(sys.argv[1]))["quality"]
 assert 12.0 < q["unsampled_pct"] < 18.0, q
 PY
 
+# Broken input ends in exit code 2 and a reason, never a traceback, and with
+# --json still in a JSON document.
+check "truncated, corrupt and foreign profiles are refused cleanly" python3 - "$R" <<'PY'
+import json, os, struct, subprocess, sys, tempfile
+R = sys.argv[1]
+src = open("chain.prof", "rb").read()
+def hdr(i, v):
+    b = bytearray(src); b[i * 4:i * 4 + 4] = struct.pack(">L", v); return bytes(b)
+cases = {"empty": b"", "header only": src[:128], "cut at 200": src[:200],
+         "one byte short": src[:-1], "one byte long": src + b"\0",
+         "version 99": hdr(1, 99), "rate 0": hdr(3, 0), "rate huge": hdr(3, 0xffffffff),
+         "colour clock 0": hdr(19, 0), "more stored than taken": hdr(5, 0xffffffff),
+         "random": os.urandom(4096), "text": b"not a profile\n" * 50}
+with tempfile.TemporaryDirectory() as d:
+    for name, data in cases.items():
+        f = os.path.join(d, "x.prof")
+        open(f, "wb").write(data)
+        p = subprocess.run([sys.executable, R, f, "--allow-stale", "--json", "-"],
+                           capture_output=True, text=True)
+        assert p.returncode == 2, (name, p.returncode, p.stderr[-200:])
+        assert "Traceback" not in p.stderr, (name, p.stderr[-300:])
+        doc = json.loads(p.stdout)
+        assert doc["status"] == "error" and doc["quality"]["warnings"], (name, doc)
+PY
+head -c 700 build/geigerchain > "$OUT/cut.exe"
+refuse "a truncated executable is refused" \
+    $G chain.prof --exe "$OUT/cut.exe"
+
 # The same checks must reject what is wrong.
 python3 -c "
 for l in open('spin.ranges'):

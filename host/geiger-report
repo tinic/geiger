@@ -89,9 +89,14 @@ LVO_WINDOW = 12 * 1024
 LVO_NEAR = 256
 
 
+class InputError(Exception):
+    """An input the report cannot use: missing, unreadable, corrupt."""
+
+
 def die(msg):
-    sys.stderr.write("geiger-report: %s\n" % msg)
-    sys.exit(1)
+    # Raised, not exited: main() turns it into exit code 2 and, with --json,
+    # into a JSON document that says why.
+    raise InputError(msg)
 
 
 # ------------------------------------------------------------ the profile --
@@ -140,6 +145,54 @@ class Geiger:
                 "version 2 and later).  'APRF' is the version-1 format of "
                 "AmiNetXDuo's old tests/perf/prof sampler, which Geiger replaced"
                 % (path, self.magic))
+
+        # Every section is a count in the header times a fixed record size,
+        # so the file has exactly one correct length.  Checked BEFORE parsing,
+        # so a truncated copy says so instead of failing inside struct.
+        if self.version not in (2, 3, 4):
+            die("%s: profile version %d; this reads versions 2 to 4"
+                % (path, self.version))
+        want = hdr_size + sum(n * size for n, size in (
+            (self.nsegs, SEG.size), (self.nlibs, LIB.size),
+            (self.nlvos, LVO.size), (self.nmarks, MARK.size),
+            (self.nranges, RANGE.size), (self.ntasks, TASK.size),
+            (self.nwindows, WINDOW.size), (self.stored, SAMPLE.size),
+            (self.nlibsegs, LIBSEG.size)))
+        if self.ncalls and self.callwords:
+            want += self.ncalls * 4 * (1 + self.callwords)
+        want += self.stored * 4 * self.stack_depth
+        if len(blob) < want:
+            die("%s: truncated: %d bytes, and its header describes %d.  "
+                "Copy it again (binary mode, the whole file)"
+                % (path, len(blob), want))
+        if len(blob) > want:
+            die("%s: %d bytes after the end its header describes (%d); "
+                "not one Geiger profile, or a corrupt one"
+                % (path, len(blob) - want, want))
+
+        # Fields that hold for any real run.  A file that fails these is
+        # corrupt, and every number derived from it would be fiction.
+        bad = []
+        if not 1 <= self.rate <= 20000:
+            bad.append("rate %d Hz" % self.rate)
+        if self.stored > self.hits:
+            bad.append("%d samples stored of %d taken" % (self.stored, self.hits))
+        if not 1 <= self.level <= 7:
+            bad.append("interrupt level %d" % self.level)
+        if self.channel > 4:
+            bad.append("channel %d" % self.channel)
+        if not 3300000 <= self.colorclock <= 3700000:
+            bad.append("colour clock %d Hz" % self.colorclock)
+        if not 227 * 200 <= self.framecck <= 227 * 320:
+            bad.append("%d colour clocks a frame" % self.framecck)
+        if not 30 <= self.execver <= 99:
+            bad.append("Exec version %d" % self.execver)
+        if self.flags >= 64:
+            bad.append("flags $%x" % self.flags)
+        if self.stack_depth > 64 or self.stack_mode > 1:
+            bad.append("stack depth %d, mode %d" % (self.stack_depth, self.stack_mode))
+        if bad:
+            die("%s: corrupt header (%s)" % (path, ", ".join(bad)))
 
         off = hdr_size
 
@@ -253,6 +306,8 @@ def hunk_sizes(path):
 
     _table, first, last = struct.unpack_from(">3L", blob, off)
     off += 12
+    if last < first or last - first >= 4096:
+        die("%s: corrupt hunk header (hunks %d to %d)" % (path, first, last))
 
     sizes = []
     for _ in range(last - first + 1):
@@ -261,7 +316,74 @@ def hunk_sizes(path):
         if (raw & 0xC0000000) == 0xC0000000:    # HUNKF_MEMFLAGS: extra long
             off += 4
         sizes.append((raw & 0x3FFFFFFF) * 4)
+    check_hunks(path, blob, off, len(sizes))
     return sizes
+
+
+def check_hunks(path, blob, off, count):
+    """Walk every hunk after the header and refuse a file that is cut short
+    or does not hold the hunks its header promises: a damaged executable
+    must not pass the relocation check on its header alone."""
+    def need(n):
+        if off + n > len(blob):
+            die("%s: truncated in hunk %d of %d; copy the executable again"
+                % (path, idx + 1, count))
+
+    idx = 0
+    try:
+        while off < len(blob) and idx < count:
+            need(4)
+            kind = struct.unpack_from(">L", blob, off)[0] & 0x3FFFFFFF
+            off += 4
+            if kind in (0x3E9, 0x3EA, 0x3F1):          # CODE, DATA, DEBUG
+                need(4)
+                n = struct.unpack_from(">L", blob, off)[0] * 4
+                off += 4
+                need(n)
+                off += n
+            elif kind == 0x3EB:                        # BSS
+                need(4)
+                off += 4
+            elif kind in (0x3EC, 0x3ED, 0x3EE):        # RELOC32/16/8
+                while True:
+                    need(4)
+                    cnt = struct.unpack_from(">L", blob, off)[0]
+                    off += 4
+                    if cnt == 0:
+                        break
+                    need(4 + cnt * 4)
+                    off += 4 + cnt * 4
+            elif kind in (0x3F7, 0x3FC, 0x3FD):        # RELOC32SHORT, DREL32
+                start = off
+                while True:
+                    need(2)
+                    cnt = struct.unpack_from(">H", blob, off)[0]
+                    off += 2
+                    if cnt == 0:
+                        break
+                    need(2 + cnt * 2)
+                    off += 2 + cnt * 2
+                if (off - start) & 2:
+                    off += 2                            # longword alignment
+            elif kind == 0x3F0:                        # SYMBOL
+                while True:
+                    need(4)
+                    ln = struct.unpack_from(">L", blob, off)[0] & 0xFFFFFF
+                    off += 4
+                    if ln == 0:
+                        break
+                    need(ln * 4 + 4)
+                    off += ln * 4 + 4
+            elif kind == 0x3F2:                        # END
+                idx += 1
+            else:
+                die("%s: hunk %d of %d has an unknown type $%x; corrupt, or "
+                    "not an executable this reads" % (path, idx + 1, count, kind))
+    except struct.error:
+        die("%s: truncated in hunk %d of %d" % (path, idx + 1, count))
+    if idx < count:
+        die("%s: holds %d of the %d hunks its header lists; truncated or corrupt"
+            % (path, idx, count))
 
 
 def hunk_code(path):
@@ -709,6 +831,7 @@ class Resolver:
     def __init__(self, prof, exe, symtab, libspecs=None, nm=None):
         self.prof = prof
         self.symtab = symtab
+        self._pc_cache, self._sample_cache, self._chain_cache = {}, {}, {}
 
         sizes = hunk_sizes(exe) if exe else []
         self._exe_path = exe
@@ -884,7 +1007,30 @@ class Resolver:
                 return "call"
         return "nocall"
 
+    # The same few addresses and stacks recur all run long (a hot loop is a
+    # few dozen PCs), so each is resolved once: on a ten-minute profile,
+    # 600,000 samples, this is most of the report's time.
     def call_chain(self, words, scanned):
+        key = (tuple(words), scanned)
+        got = self._chain_cache.get(key)
+        if got is None:
+            got = self._chain_cache[key] = tuple(self._call_chain(words, scanned))
+        return list(got)
+
+    def resolve_sample(self, pc, sr):
+        key = (pc, sr)
+        got = self._sample_cache.get(key)
+        if got is None:
+            got = self._sample_cache[key] = self._resolve_sample(pc, sr)
+        return got
+
+    def resolve(self, pc):
+        got = self._pc_cache.get(pc)
+        if got is None:
+            got = self._pc_cache[pc] = self._resolve(pc)
+        return got
+
+    def _call_chain(self, words, scanned):
         """The callers of one sample, innermost first, as return addresses.
 
         A frame-pointer stack (scanned False) is a chain the Amiga already
@@ -958,14 +1104,14 @@ class Resolver:
     def is_idle(self, pc, sr):
         return sr == 0x2000 and self.resolve(pc)[1] == "exec.library"
 
-    def resolve_sample(self, pc, sr):
+    def _resolve_sample(self, pc, sr):
         """(function, module, idle) for one sample."""
         if self.is_idle(pc, sr):
             return ("idle (STOP #$2000)", "exec.library", True)
         name, module = self.resolve(pc)
         return (name, module, False)
 
-    def resolve(self, pc):
+    def _resolve(self, pc):
         """(function, module) for one PC."""
         hunk, off = self.link_time(pc)
         if hunk is not None:
@@ -2604,7 +2750,9 @@ JSON (--json FILE, or - for stdout), schema "geiger-report/1"
   no-symbols, unattributed.
 
 EXIT CODES  0 ok   1 a self-test (--contain/--expect-stack) failed
-            2 refused, or nothing matched --function/--symbol
+            2 refused, unreadable or corrupt input, or nothing matched
+              --function/--symbol.  With --json the document still comes,
+              status "refused" or "error", the reason in quality.warnings
 """
 
 
@@ -2665,7 +2813,7 @@ def analyze(prof, res, samples, times, gaps, nm, top=40):
 
     shown = display_names(list(set(selfs) | set(totals)), nm)
     order = sorted(set(selfs) | set(totals),
-                   key=lambda n: (-selfs.get(n, 0), -totals.get(n, 0)))
+                   key=lambda n: (-selfs.get(n, 0), -totals.get(n, 0), n))
     funcs = []
     for n in order:
         row = {"name": shown.get(n, n), "raw": n, "module": modof.get(n, "?"),
@@ -2682,19 +2830,19 @@ def analyze(prof, res, samples, times, gaps, nm, top=40):
     def table(d):
         return [{"name": k, "samples": v, "pct": round(100.0 * v / total, 2),
                  "ms": _ms(v, ms_per)}
-                for k, v in sorted(d.items(), key=lambda kv: -kv[1])]
+                for k, v in sorted(d.items(), key=lambda kv: (-kv[1], kv[0]))]
 
     graph = {}
     if prof.stacks:
-        hot = sorted(totals, key=lambda n: -totals[n])[:top]
+        hot = sorted(totals, key=lambda n: (-totals[n], n))[:top]
         for n in hot:
             graph[shown.get(n, n)] = {
                 "callers": [{"name": shown.get(c, c), "samples": v}
                             for c, v in sorted(callers[n].items(),
-                                               key=lambda kv: -kv[1])[:10]],
+                                               key=lambda kv: (-kv[1], kv[0]))[:10]],
                 "callees": [{"name": shown.get(c, c), "samples": v}
                             for c, v in sorted(callees[n].items(),
-                                               key=lambda kv: -kv[1])[:10]]}
+                                               key=lambda kv: (-kv[1], kv[0]))[:10]]}
 
     unsampled = (100.0 * gaps["missing"] / gaps["total"]
                  if gaps and gaps["total"] else 0.0)
@@ -2774,7 +2922,7 @@ def report_function(prof, res, samples, model, want, args):
         out.update({"total": row["total"], "total_ms": row["total_ms"]})
         for label, d in (("callers", model["_callers"][raw]),
                          ("callees", model["_callees"][raw])):
-            items = sorted(d.items(), key=lambda kv: -kv[1])
+            items = sorted(d.items(), key=lambda kv: (-kv[1], kv[0]))
             out[label] = [{"name": shown.get(n, n), "samples": v,
                            "ms": _ms(v, model["_ms_per"])} for n, v in items[:15]]
             print("  %s%s" % (label, "" if items else "    none seen"))
@@ -3041,13 +3189,18 @@ def main():
         sys.stdout = sys.stderr
     try:
         rc = report(args)
+    except (InputError, OSError, struct.error, ValueError) as error:
+        sys.stderr.write("geiger-report: %s\n" % error)
+        NOTES.add("error", str(error))
+        rc = 2
     finally:
         sys.stdout = real_stdout
     if args.json:
         doc = {"schema": "geiger-report/1",
                "doc": "geiger-report --guide describes every field",
                "profile": args.profile,
-               "status": "refused" if rc == 2 and not MODEL else
+               "status": "error" if NOTES.items and NOTES.items[-1]["code"] == "error"
+                         else "refused" if rc == 2 and not MODEL else
                          ("ok" if rc == 0 else "failed"),
                "exit_code": rc}
         doc.update({k: v for k, v in MODEL.items() if not k.startswith("_")})
@@ -3562,7 +3715,8 @@ def finish(args, prof, res, samples, times, symtab, libspecs, by_mod, total):
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, struct.error, ValueError) as error:
+    except (InputError, OSError, struct.error, ValueError) as error:
         # Missing/unreadable files and malformed binary records are input
         # errors. Keep tracebacks for programmer defects, not rejected inputs.
-        die(str(error))
+        sys.stderr.write("geiger-report: %s\n" % error)
+        sys.exit(2)
