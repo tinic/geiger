@@ -1812,7 +1812,7 @@ kbd{font:11px Menlo,monospace;border:1px solid var(--rule);border-radius:3px;pad
  <p><b>Flame</b> puts the program's entry at the bottom and what it calls above; <b>Icicle</b> turns that upside down. <b>Inverted</b> puts every function at the bottom with its callers above: use it when stacks were scanned (CALLSCAN=), since those do not always reach main.</p>
  <p><b>Click</b> a function to inspect it: callers, callees and, for the program's own code, its instructions with the samples that landed on each. <b>Double-click</b> to zoom into it; the trail above the graph leads back. <b>Drag</b> across the timeline to look at part of the run; with a function selected, the timeline shows when it ran.</p>
  <p>Width is the share of samples; colour is the kind of code, not heat. A name such as <b>exec.library/(after InitStruct)</b> means a place in Kickstart that is not near any entry point; Kickstart carries no symbols for its private routines. The address of this view, with its selection, zoom and range, can be bookmarked or shared.</p>
- <p><b>Instructions:</b> a sample records the address the CPU would have run next, so on a real 68k the cost shows on the instruction after the one that was running. On Emu68 (PiStorm) interrupts arrive only between translated blocks, so a function's samples gather on the first instruction of each block: read the block, the lines up to the next branch target, not the single highlighted instruction.</p>
+ <p><b>Code:</b> for the program's own functions, Source shows the lines with the samples their instructions took (when the program was compiled with -g and the files are where it was built), Instructions the 68k code, and Mixed both. <b>Instructions:</b> a sample records the address the CPU would have run next, so on a real 68k the cost shows on the instruction after the one that was running. On Emu68 (PiStorm) interrupts arrive only between translated blocks, so a function's samples gather on the first instruction of each block: read the block, the lines up to the next branch target, not the single highlighted instruction.</p>
  <p><kbd>/</kbd> search &nbsp; <kbd>Esc</kbd> reset &nbsp; <kbd>m</kbd> group by module &nbsp; <kbd>i</kbd> inverted &nbsp; <kbd>?</kbd> this help</p>
 </div>
 <div class="bar">
@@ -1853,7 +1853,7 @@ function modFrame(f){const [n,k,m]=F[f];if(k==='task'||k==='idle')return f;const
 const nF=D.frames.length;for(let f=0;f<nF;f++)modFrame(f);
 const MSTK=D.stacks.map(st=>{const o=[];for(const f of st){const m=modFrame(f);if(o[o.length-1]!==m)o.push(m)}return o});
 const IDLE=F.findIndex(f=>f[1]==='idle');
-let S={range:null,task:-1,idle:true,mod:false,mode:'flame',q:'',zoom:[],sel:-1,sortK:'s',sortDir:-1};
+let S={range:null,task:-1,idle:true,mod:false,mode:'flame',q:'',zoom:[],sel:-1,sortK:'s',sortDir:-1,code:'src'};
 let query=null;
 const stacksOf=()=>S.mod?MSTK:D.stacks;
 const fname=f=>F[f][0];
@@ -1959,15 +1959,30 @@ $('ftable').onclick=e=>{const th=e.target.closest('th');if(th){const k=th.datase
  const tr=e.target.closest('tr[data-f]');if(tr)select(+tr.dataset.f)};
 
 // ---- the selected function: numbers, callers, callees, code
-function codeHtml(name){const c=D.code&&D.code[name];if(!c)return '';
- const mx=Math.max(1,...c.ins.map(r=>r[2])),tot=c.ins.reduce((a,r)=>a+r[2],0)||1;let last=null,hot=-1,hv=-1;
+function srcTable(c){const rows=[];let mx=1,tot=0;for(const f of c.src)for(const v of Object.values(f.hits)){mx=Math.max(mx,v);tot+=v}
+ let hot=null,hv=-1;for(const f of c.src)for(const [k,v] of Object.entries(f.hits))if(v>hv){hv=v;hot=f.file+':'+k}
+ for(const f of c.src){rows.push(`<tr class="src"><td colspan="4">${esc(f.file)}</td></tr>`);
+  f.text.forEach((t,i)=>{const ln=f.first+i,n=f.hits[ln]||0,id=f.file+':'+ln;
+   rows.push(`<tr class="${n&&n>=mx*0.25?'hot':''}" ${id===hot?'id="hotins"':''}><td class="o">${ln}</td>`+
+    `<td class="h">${n?`<span style="width:${Math.max(2,Math.round(64*n/mx))}px"></span>`:''}</td>`+
+    `<td class="c">${n?n+' · '+(100*n/(tot||1)).toFixed(1)+'%':''}</td><td>${esc(t)}</td></tr>`)})}
+ return rows.join('')}
+function srcText(c,where){if(!c.src||!where)return '';const i=where.lastIndexOf(':'),file=where.slice(0,i),ln=+where.slice(i+1);
+ for(const f of c.src)if(f.file===file&&ln>=f.first&&ln<f.first+f.text.length)return f.text[ln-f.first].trim();return ''}
+function insTable(c,mixed){const mx=Math.max(1,...c.ins.map(r=>r[2])),tot=c.ins.reduce((a,r)=>a+r[2],0)||1;let last=null,hot=-1,hv=-1;
  c.ins.forEach((r,i)=>{if(r[2]>hv){hv=r[2];hot=i}});
- const rows=c.ins.map((r,i)=>{let s='';if(r[3]&&r[3]!==last){last=r[3];s=`<tr class="src"><td colspan="4">${esc(r[3])}</td></tr>`}
+ return c.ins.map((r,i)=>{let s='';if(r[3]&&r[3]!==last){last=r[3];const txt=mixed?srcText(c,r[3]):'';
+   s=`<tr class="src"><td colspan="4">${esc(r[3])}${txt?'   <span style="font-style:normal;font-family:Menlo,Consolas,monospace">'+esc(txt)+'</span>':''}</td></tr>`}
   return s+`<tr class="${r[2]&&r[2]>=mx*0.25?'hot':''}" ${i===hot?'id="hotins"':''}><td class="o">${esc(r[0])}</td>`+
    `<td class="h">${r[2]?`<span style="width:${Math.max(2,Math.round(64*r[2]/mx))}px"></span>`:''}</td>`+
-   `<td class="c">${r[2]?r[2]+' · '+(100*r[2]/tot).toFixed(1)+'%':''}</td><td>${esc(r[1])}</td></tr>`}).join('');
- return `<div class="ph" style="margin-top:6px"><b>Instructions</b><span>${c.ins.length} shown${c.trunc?' (around the hottest)':''}, `+
-  `samples in this function's own code; hottest highlighted</span></div><div class="code"><table>${rows}</table></div>`}
+   `<td class="c">${r[2]?r[2]+' · '+(100*r[2]/tot).toFixed(1)+'%':''}</td><td>${esc(r[1])}</td></tr>`}).join('')}
+function codeHtml(name){const c=D.code&&D.code[name];if(!c)return '';
+ const has=!!(c.src&&c.src.length);let v=S.code;if(!has&&v!=='ins')v='ins';
+ const seg=has?`<span class="seg" id="cview">`+[['src','Source'],['mix','Mixed'],['ins','Instructions']].map(([k,l])=>
+   `<button data-v="${k}" class="${v===k?'on':''}">${l}</button>`).join('')+`</span>`:'';
+ const what=v==='src'?'samples per source line':`${c.ins.length} instructions${c.trunc?' (around the hottest)':''}, samples on each`;
+ return `<div class="ph" style="margin-top:6px"><b>Code</b><span>${what}; hottest highlighted</span>${seg}</div>`+
+  `<div class="code"><table>${v==='src'?srcTable(c):insTable(c,v==='mix')}</table></div>`}
 function drawDetail(cnt,tot){const el=$('detail');
  if(S.sel<0){el.innerHTML='<div class="none">Click a function in the graph or the table to see who calls it, what it calls, its self and total time and, for the program\'s own code, where in it the time goes.</div>';return}
  const STK=stacksOf();let self=0,total=0;const callers=new Map(),callees=new Map();
@@ -1987,16 +2002,17 @@ function drawDetail(cnt,tot){const el=$('detail');
    `<div class="two"><div>${list(callers,'called by')}</div><div>${list(callees,'calls')}</div></div>`)+
   (S.mod?'':codeHtml(fr[0]));
  const h=document.getElementById('hotins');if(h){const box=h.closest('.code');box.scrollTop=h.offsetTop-box.clientHeight/3}}
-$('detail').onclick=e=>{const tr=e.target.closest('tr[data-f]');if(tr)select(+tr.dataset.f)};
+$('detail').onclick=e=>{const b=e.target.closest('#cview button');if(b){S.code=b.dataset.v;draw();return}
+ const tr=e.target.closest('tr[data-f]');if(tr)select(+tr.dataset.f)};
 
 // ---- state in the address, so a view can be bookmarked or sent
 function save(){const st={r:S.range&&S.range.map(x=>+x.toFixed(1)),t:S.task>=0?fname(S.task):undefined,i:S.idle?undefined:0,
   m:S.mod?1:undefined,v:S.mode!=='flame'?S.mode:undefined,q:S.q||undefined,z:S.zoom.length?S.zoom.map(fname):undefined,
-  s:S.sel>=0?fname(S.sel):undefined};history.replaceState(null,'','#'+encodeURIComponent(JSON.stringify(st)))}
+  s:S.sel>=0?fname(S.sel):undefined,c:S.code!=='src'?S.code:undefined};history.replaceState(null,'','#'+encodeURIComponent(JSON.stringify(st)))}
 function load(){if(location.hash.length<2)return false;try{const st=JSON.parse(decodeURIComponent(location.hash.slice(1)));
  const byName=n=>{const i=F.findIndex(f=>f[0]===n);return i};S.mod=!!st.m;S.idle=st.i!==0;S.mode=st.v||'flame';
  S.range=st.r||null;S.task=st.t?byName(st.t):-1;setQuery(st.q||'');S.zoom=(st.z||[]).map(byName).filter(x=>x>=0);
- S.sel=st.s?byName(st.s):-1;return true}catch(_){return false}}
+ S.sel=st.s?byName(st.s):-1;S.code=st.c||'src';return true}catch(_){return false}}
 
 // ---- wiring
 function draw(){drawFlame();const {cnt,tot}=selected();drawTimeline();drawTable(cnt,tot);drawDetail(cnt,tot);
@@ -2081,8 +2097,39 @@ def display_names(names, nm):
     return out
 
 
+def function_source(lines, counts, context=3, cap=400):
+    """The source of one function: for each file its lines touch, the lines
+    from the first to the last it touches (a few more around), with the
+    samples of the instructions on each line summed.  [] when the files are
+    not where the DWARF says they were compiled."""
+    per = defaultdict(lambda: defaultdict(int))
+    for where, n in zip(lines, counts):
+        if not where or ":" not in where:
+            continue
+        path, _c, ln = where.rpartition(":")
+        if ln.isdigit():
+            per[path][int(ln)] += n
+    out = []
+    for path, hits in sorted(per.items(), key=lambda kv: -sum(kv[1].values())):
+        try:
+            with open(path, "r", errors="replace") as fh:
+                text = fh.read().splitlines()
+        except OSError:
+            continue
+        lo = max(1, min(hits) - context)
+        hi = min(len(text), max(hits) + context)
+        if hi - lo + 1 > cap:               # keep the hottest part
+            top = max(hits, key=lambda k: hits[k])
+            lo = max(1, top - cap // 2)
+            hi = min(len(text), lo + cap - 1)
+        out.append({"file": os.path.basename(path), "first": lo,
+                    "text": [t.expandtabs(4) for t in text[lo - 1:hi]],
+                    "hits": {str(k): v for k, v in hits.items() if lo <= k <= hi}})
+    return out
+
+
 def function_code(prof, res, samples, exe, nm, mapfile=None, objdir=".",
-                  most=60, cap=700):
+                  most=60, cap=700, source=True):
     """{function: {"ins": [[offset, instruction, samples, source line]]}} for
     the program's hottest functions: its own instructions, from objdump on
     the executable, and the samples that landed on each.  Source lines come
@@ -2157,16 +2204,24 @@ def function_code(prof, res, samples, exe, nm, mapfile=None, objdir=".",
             lo = max(0, min(k - cap // 2, len(ins) - cap))
             ins = ins[lo:lo + cap]
             trunc = True
+        full = [src_line(o) if contribs else "" for o, _t, _n in ins]
+
         def short(where):
             # file:line, with the build tree's prefix left out of the view
             return os.path.basename(where) if where else ""
-        out[name] = {"ins": [["%x" % o, t, n, short(src_line(o)) if contribs else ""]
-                             for o, t, n in ins], "trunc": trunc}
+        entry = {"ins": [["%x" % o, t, n, short(w)]
+                         for (o, t, n), w in zip(ins, full)], "trunc": trunc}
+        if source:
+            src = function_source(full, [n for _o, _t, n in ins])
+            if src:
+                entry["src"] = src
+        out[name] = entry
     return out
 
 
 def write_html(path, prof, res, samples, times, title, subtitle,
-               nm="m68k-amigaos-nm", exe=None, mapfile=None, objdir="."):
+               nm="m68k-amigaos-nm", exe=None, mapfile=None, objdir=".",
+               source=True):
     """The interactive viewer: one self-contained page.  The samples go in
     as a frame table, the unique stacks, and one stack index and one time
     per sample, so the page can re-aggregate any time range or filter."""
@@ -2192,7 +2247,8 @@ def write_html(path, prof, res, samples, times, title, subtitle,
             stacks.append(list(st))
         samp.append(k)
         tms.append(round(prof.us(times[i]) / 1000.0, 2) if times else i)
-    code = function_code(prof, res, samples, exe, nm, mapfile, objdir)
+    code = function_code(prof, res, samples, exe, nm, mapfile, objdir,
+                         source=source)
     shown = display_names(list({f[0] for f in frames if f[1] != "task"} | set(code)), nm)
     for f in frames:
         f[0] = shown.get(f[0], f[0])
@@ -2424,6 +2480,10 @@ def main():
     ap.add_argument("--lines", type=int, nargs="?", const=20, metavar="N",
                     help="rank the program's hottest source lines (needs the "
                          "objects built with -g, and --map/--objdir)")
+    ap.add_argument("--no-source", action="store_true",
+                    help="leave the program's source text out of the --html page "
+                         "(it is included when the -g objects point at files "
+                         "that exist)")
     ap.add_argument("--svg", help="write a flame graph here, a static SVG")
     ap.add_argument("--html", help="write a flame graph here, one self-contained "
                                    "page with zoom, search and a table")
@@ -2829,7 +2889,7 @@ def main():
             print("wrote %s, %d frames.  Open it in a browser." % (args.svg, n))
         if args.html:
             write_html(args.html, prof, res, samples, times, title, sub, args.nm,
-                       args.exe, args.mapfile, args.objdir)
+                       args.exe, args.mapfile, args.objdir, not args.no_source)
             print()
             print("wrote %s.  Open it in a browser: click a frame to zoom, "
                   "search with the box." % args.html)
