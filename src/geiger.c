@@ -323,7 +323,7 @@ static char  bname[MAX_BUCKETS][240];
 static ULONG bcount[MAX_BUCKETS];
 static ULONG nbuckets;
 
-static VOID bump(const char *name, ULONG by)
+static LONG bucket_of(const char *name)
 {
 ULONG i;
 
@@ -331,18 +331,51 @@ ULONG i;
     {
         if (strcmp(bname[i], name) == 0)
         {
-            bcount[i] += by;
-            return;
+            return((LONG)i);
         }
     }
-    if (nbuckets >= MAX_BUCKETS)
+    /* The last slot is kept for "(other)".  This used to call itself for
+       "(other)" with every slot taken and "(other)" not among them: endless
+       recursion, a stack overflow, with more than 512 distinct names. */
+    if (nbuckets >= MAX_BUCKETS - 1UL && strcmp(name, "(other)") != 0)
     {
-        bump("(other)", by);
-        return;
+        return(bucket_of("(other)"));
     }
     (VOID)sniprintf(bname[nbuckets], sizeof(bname[0]), "%s", name);
-    bcount[nbuckets] = by;
-    nbuckets++;
+    bcount[nbuckets] = 0UL;
+    return((LONG)nbuckets++);
+}
+
+static VOID bump(const char *name, ULONG by)
+{
+    bcount[bucket_of(name)] += by;
+}
+
+/*
+ * Which bucket a (PC, task) went to, remembered.  A profile is the same few
+ * hundred addresses over and over, and naming one costs a range search, a
+ * sniprintf and a strcmp against every bucket: 1.6 s for 3,000 samples on a
+ * 50 MHz 68060, so minutes for a ten-minute buffer.  Direct-mapped; a
+ * collision only costs a recomputation.  MEMO_NONE: the sample goes nowhere.
+ */
+#define MEMO_SIZE 4096UL
+#define MEMO_NONE (-2L)
+static ULONG memo_a[MEMO_SIZE], memo_b[MEMO_SIZE];
+static LONG  memo_ix[MEMO_SIZE];
+
+static VOID memo_reset(VOID)
+{
+ULONG i;
+
+    for (i = 0UL; i < MEMO_SIZE; i++)
+    {
+        memo_ix[i] = -1L;
+    }
+}
+
+static ULONG memo_slot(ULONG a, ULONG b)
+{
+    return(((a >> 1) ^ (a >> 13) ^ (b >> 2) ^ (b >> 11)) & (MEMO_SIZE - 1UL));
 }
 
 static VOID report(LONG top)
@@ -361,18 +394,27 @@ LONG  shown;
 
     sort_ranges();
 
+    memo_reset();
     for (i = 0UL; i < stored; i++)
     {
-    const struct ProfRange *r = find_range(s[i].ps_PC);
+    ULONG idle = (s[i].ps_SR == 0x2000U) ? 1UL : 0UL;
+    ULONG b    = s[i].ps_Task | idle, h = memo_slot(s[i].ps_PC, b);
 
         if ((s[i].ps_SR & 0x2000U) != 0U)
         {
             super++;
         }
-        /* Exec's idle loop is a STOP #$2000, so an interrupt that arrives
-           while nothing is ready saves exactly SR $2000. */
-        bump(s[i].ps_SR == 0x2000U ? "(idle)"
-             : r != NULL ? r->pr_Name : unattributed_in(s[i].ps_Task), 1UL);
+        if (memo_ix[h] < 0L || memo_a[h] != s[i].ps_PC || memo_b[h] != b)
+        {
+        const struct ProfRange *r = find_range(s[i].ps_PC);
+
+            /* Exec's idle loop is a STOP #$2000, so an interrupt that arrives
+               while nothing is ready saves exactly SR $2000. */
+            memo_a[h] = s[i].ps_PC; memo_b[h] = b;
+            memo_ix[h] = bucket_of(idle ? "(idle)"
+                         : r != NULL ? r->pr_Name : unattributed_in(s[i].ps_Task));
+        }
+        bcount[memo_ix[h]]++;
     }
 
     say("");
@@ -403,14 +445,24 @@ LONG  shown;
     ULONG mine = 0UL;
 
         nbuckets = 0UL;
+        memo_reset();
         for (i = 0UL; i < stored; i++)
         {
-        const struct ProfRange *r = find_range(s[i].ps_PC);
-        char fbuf[40];
+        ULONG h = memo_slot(s[i].ps_PC, 0UL);
 
-            if (r != NULL && r->pr_Kind == PRK_TARGET)
+            if (memo_ix[h] == -1L || memo_a[h] != s[i].ps_PC)
             {
-                bump(sample_name(r, s[i].ps_PC, fbuf, sizeof(fbuf)), 1UL);
+            const struct ProfRange *r = find_range(s[i].ps_PC);
+            char fbuf[40];
+
+                memo_a[h]  = s[i].ps_PC;
+                memo_ix[h] = (r != NULL && r->pr_Kind == PRK_TARGET)
+                    ? bucket_of(sample_name(r, s[i].ps_PC, fbuf, sizeof(fbuf)))
+                    : MEMO_NONE;
+            }
+            if (memo_ix[h] != MEMO_NONE)
+            {
+                bcount[memo_ix[h]]++;
                 mine++;
             }
         }
@@ -448,26 +500,35 @@ LONG  shown;
 
         t = prof_task_table(&nt);
         nbuckets = 0UL;
+        memo_reset();
         for (i = 0UL; i < stored; i++)
         {
-        const char *tn = "(unknown task)";
+        ULONG b = s[i].ps_Task | ((s[i].ps_SR == 0x2000U) ? 1UL : 0UL);
+        ULONG h = memo_slot(b, 0UL);
 
-            if (s[i].ps_SR == 0x2000U)
+            if (memo_ix[h] < 0L || memo_a[h] != b)
             {
-                tn = "(idle)";
-            }
-            else
-            {
-                for (k = 0UL; k < nt; k++)
+            const char *tn = "(unknown task)";
+
+                if (s[i].ps_SR == 0x2000U)
                 {
-                    if (t[k].pt_Task == s[i].ps_Task)
+                    tn = "(idle)";
+                }
+                else
+                {
+                    for (k = 0UL; k < nt; k++)
                     {
-                        tn = t[k].pt_Name;
-                        break;
+                        if (t[k].pt_Task == s[i].ps_Task)
+                        {
+                            tn = t[k].pt_Name;
+                            break;
+                        }
                     }
                 }
+                memo_a[h] = b;
+                memo_ix[h] = bucket_of(tn);
             }
-            bump(tn, 1UL);
+            bcount[memo_ix[h]]++;
         }
         say("");
         say("%-32s %8s %7s", "task", "samples", "share");
@@ -663,6 +724,15 @@ const ULONG *stk;
     }
 
     Close(fh);
+    for (i = 0UL; i < nbuckets; i++)
+    {
+        if (strcmp(bname[i], "(other)") == 0)
+        {
+            say("Geiger: %s: more than %ld different stacks; %ld samples are"
+                " counted as (other).  OUT= and geiger-report --folded keep"
+                " them all", path, (long)(MAX_BUCKETS - 1UL), (long)bcount[i]);
+        }
+    }
     return(TRUE);
 }
 
@@ -861,8 +931,12 @@ BOOL             alive = FALSE;
 /* Until Ctrl-C, `seconds` (0: no limit) or the watched task ending. */
 static VOID wait_for(struct Task *watch, ULONG seconds)
 {
-ULONG tenths = 0UL;
+struct DateStamp start, now;
 
+    /* Elapsed time from the clock, not a count of Delay()s: each Delay(5)
+       oversleeps, and SECONDS=10 ran 11.8 s on an A3000.  Relative to the
+       start, so days since 1978 times ticks a day cannot overflow. */
+    DateStamp(&start);
     for (;;)
     {
         if ((SetSignal(0UL, SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) != 0UL)
@@ -870,7 +944,11 @@ ULONG tenths = 0UL;
             say("Geiger: stopped by Ctrl-C");
             return;
         }
-        if (seconds != 0UL && tenths >= seconds * 10UL)
+        DateStamp(&now);
+        if (seconds != 0UL &&
+            (now.ds_Days - start.ds_Days) * 4320000L
+            + (now.ds_Minute - start.ds_Minute) * 3000L
+            + (now.ds_Tick - start.ds_Tick) >= (LONG)seconds * 50L)
         {
             return;
         }
@@ -879,8 +957,7 @@ ULONG tenths = 0UL;
             say("Geiger: the task ended");
             return;
         }
-        Delay(5L);                      /* a tenth of a second */
-        tenths++;
+        Delay(2L);
     }
 }
 
@@ -1297,10 +1374,17 @@ int              i;
                 (long)prof_stored());
             /* The next step, for whoever runs this for the first time. */
             say("Geiger: next, on your development machine:");
-            say("Geiger:   geiger-report %s%s%s --map <map> --objdir <build dir>",
-                (const char *)FilePart((STRPTR)opt[OPT_OUT]),
-                seg != (BPTR)0 ? " --exe " : "",
-                seg != (BPTR)0 ? (const char *)FilePart((STRPTR)name) : "");
+            if (seg != (BPTR)0)
+            {
+                say("Geiger:   geiger-report %s --exe %s --map <map> --objdir <build dir>",
+                    (const char *)FilePart((STRPTR)opt[OPT_OUT]),
+                    (const char *)FilePart((STRPTR)name));
+            }
+            else
+            {
+                say("Geiger:   geiger-report %s --by-module --timeline",
+                    (const char *)FilePart((STRPTR)opt[OPT_OUT]));
+            }
             say("Geiger:   (geiger-report --guide explains the workflow)");
         }
         else

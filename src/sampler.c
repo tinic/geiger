@@ -725,6 +725,97 @@ struct ExecBase *eb = (struct ExecBase *)SysBase;
 
 /* -------------------------------------------------------------- the tasks -- */
 
+/*
+ * A Shell process runs a program it loaded itself: "Background CLI" is the
+ * task, httpd the program.  Name the task after both, and record where that
+ * program's hunks are, so time in it is "httpd", not "? in Background CLI".
+ * Called under Disable(): no DOS calls, the BSTR and the seglist are read.
+ */
+static BOOL prof_has_range(ULONG lo)
+{
+ULONG i;
+
+    for (i = 0UL; i < prof_nranges; i++)
+    {
+        if (prof_ranges[i].pr_Lo == lo)
+        {
+            return(TRUE);
+        }
+    }
+    return(FALSE);
+}
+
+static VOID prof_note_command(struct Task *t, char *name, ULONG size)
+{
+struct Process              *pr = (struct Process *)t;
+struct CommandLineInterface *cli;
+UBYTE *b;
+char   cmd[32];
+ULONG  len, i, k, at, n;
+BPTR   seg;
+
+    if (t->tc_Node.ln_Type != NT_PROCESS || pr->pr_CLI == (BPTR)0)
+    {
+        return;
+    }
+    cli = (struct CommandLineInterface *)BADDR(pr->pr_CLI);
+    if (cli == NULL || cli->cli_Module == (BPTR)0 || cli->cli_CommandName == (BPTR)0)
+    {
+        return;
+    }
+    b   = (UBYTE *)BADDR(cli->cli_CommandName);
+    len = b[0];
+    at  = 1UL;
+    for (i = 1UL; i <= len; i++)            /* FilePart(), by hand */
+    {
+        if (b[i] == ':' || b[i] == '/')
+        {
+            at = i + 1UL;
+        }
+    }
+    for (k = 0UL; at <= len && k + 1UL < sizeof(cmd); at++, k++)
+    {
+        cmd[k] = (char)b[at];
+    }
+    cmd[k] = '\0';
+    if (k == 0UL)
+    {
+        return;
+    }
+
+    /* "Background CLI [httpd]", unless the task already says it. */
+    if (strcmp(name, cmd) != 0)
+    {
+        i = strlen(name);
+        if (i + k + 4UL <= size)
+        {
+            name[i] = ' '; name[i + 1UL] = '[';
+            memcpy(name + i + 2UL, cmd, k);
+            name[i + 2UL + k] = ']'; name[i + 3UL + k] = '\0';
+        }
+    }
+
+    /* The program's own hunks, unless they are already known: the one being
+       profiled, or this one. */
+    if (cli->cli_Module == prof_target_seg)
+    {
+        return;
+    }
+    n = 0UL;
+    for (seg = cli->cli_Module; seg != (BPTR)0 && n < 64UL;
+         seg = (BPTR)(((ULONG *)BADDR(seg))[0]), n++)
+    {
+    ULONG *hdr  = (ULONG *)BADDR(seg);
+    ULONG  base = (ULONG)&hdr[1];
+
+        if (prof_has_range(base))
+        {
+            return;
+        }
+        prof_add_range(base, base + hdr[-1] - 8UL, PRK_PROCESS, (UWORD)n, cmd);
+    }
+}
+
 static VOID prof_note_task(struct Task *t)
 {
 ULONG i;
@@ -743,6 +834,8 @@ ULONG i;
     prof_tasks[prof_ntasks].pt_Task = (ULONG)t;
     prof_copyname(prof_tasks[prof_ntasks].pt_Name, (const char *)t->tc_Node.ln_Name,
                   sizeof(prof_tasks[prof_ntasks].pt_Name));
+    prof_note_command(t, prof_tasks[prof_ntasks].pt_Name,
+                      sizeof(prof_tasks[prof_ntasks].pt_Name));
     prof_ntasks++;
 }
 

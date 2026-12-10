@@ -33,7 +33,7 @@ LDFLAGS += $(CPU) -noixemul -Wl,--gc-sections
 
 LIB_OBJ := $(B)/obj/sampler.o $(B)/obj/vector.o
 
-all: $(B)/Geiger $(B)/geigerspin $(B)/geigerexit $(B)/geigerchain $(B)/geigerchain-nofp $(B)/geigerstate $(B)/geigerburn $(B)/libgeiger.a
+all: $(B)/Geiger $(B)/geigerspin $(B)/geigerexit $(B)/geigerchain $(B)/geigerchain-nofp $(B)/geigerstate $(B)/geigerburn $(B)/geigerwide $(B)/libgeiger.a
 
 $(B)/obj/%.o: src/%.c src/sampler.h src/symbols.h src/compat.h | $(B)/obj
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -48,6 +48,8 @@ $(B)/obj/geigerchain.o: test/geigerchain.c | $(B)/obj
 # to find them without one.
 $(B)/obj/geigerchain-nofp.o: test/geigerchain.c | $(B)/obj
 	$(CC) $(CFLAGS) -O1 -fomit-frame-pointer -fno-inline -fno-optimize-sibling-calls -c $< -o $@
+$(B)/obj/geigerwide.o: test/geigerwide.c | $(B)/obj
+	$(CC) $(CFLAGS) -c $< -o $@
 $(B)/obj/geigerburn.o: test/geigerburn.c | $(B)/obj
 	$(CC) $(CFLAGS) -c $< -o $@
 $(B)/obj/geigerstate.o: test/geigerstate.c | $(B)/obj
@@ -69,6 +71,8 @@ $(B)/geigerspin: $(B)/obj/geigerspin.o $(B)/obj/geigerspin_s.o
 $(B)/geigerchain: $(B)/obj/geigerchain.o
 	$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
 $(B)/geigerchain-nofp: $(B)/obj/geigerchain-nofp.o
+	$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+$(B)/geigerwide: $(B)/obj/geigerwide.o
 	$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
 $(B)/geigerburn: $(B)/obj/geigerburn.o
 	$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^

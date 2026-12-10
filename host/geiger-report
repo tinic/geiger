@@ -73,6 +73,7 @@ PROF_MAGIC = 0x41505232          # 'APR2'
 FMTVALID, OVERFLOW, ODDFORMAT, NTSC, LOSTAUDIO, RATEDIP = 1, 2, 4, 8, 16, 32
 
 PRK_TARGET, PRK_PROFILER, PRK_LIB, PRK_MEMORY, PRK_LIBSEG, PRK_RESIDENT = 0, 1, 2, 3, 4, 5
+PRK_PROCESS = 6
 
 CCK_LINE = 227
 
@@ -1255,9 +1256,9 @@ class Resolver:
         i = bisect.bisect_right(self.range_lo, pc)
         best = None
         for k in range(i - 1, max(-1, i - 64), -1):
-            lo, hi, kind, _idx, name = self.ranges[k]
+            lo, hi, kind, idx, name = self.ranges[k]
             if pc < hi and (best is None or (hi - lo) < (best[1] - best[0])):
-                best = (lo, hi, kind, name)
+                best = (lo, hi, kind, name, idx)
         return best
 
     def link_time(self, pc):
@@ -1363,9 +1364,13 @@ class Resolver:
                 return ("%s/(before %s)" % (libname, nm.split("/", 1)[1]), libname)
 
         if rng is not None:
-            lo, _hi, kind, name = rng
+            lo, _hi, kind, name, idx = rng
             if kind == PRK_PROFILER:
                 return ("Geiger+$%x" % (pc - lo), "Geiger (the profiler)")
+            if kind == PRK_PROCESS:
+                # Another Shell process's program, e.g. a server: hunk and
+                # offset, as for the profiled program without symbols.
+                return ("%s:%d+$%x" % (name, idx, pc - lo), name)
             return ("%s+$%x" % (name, pc - lo), name)
 
         return ("$%08x" % pc, "unattributed")
