@@ -3,3 +3,4 @@
 *.ranges
 !test/data/**/*.prof
 !test/data/**/*.ranges
+__pycache__/
