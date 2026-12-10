@@ -121,7 +121,16 @@ and on the development machine:
         --objdir . --expect-stack 'chain_leaf<chain_mid<chain_outer_a<main' \
         --expect-stack 'chain_leaf<chain_outer_b<main'
 
-Both must end in `PASS`. `geigerspin` sizes itself to the machine. These pass on an A1200 with PiStorm32/Emu68 and on an A3000 with a 68060 at 50 MHz.
+Both must end in `PASS`. `geigerspin` sizes itself to the machine. Both pass on:
+
+| Machine | CPU |
+|---|---|
+| A500 (Amiberry), Kickstart 3.1 | 68000, 7 MHz, sampling at 250 Hz |
+| A1200 (Amiberry, JIT off), Kickstart 3.1 | 68020 |
+| A1200 with PiStorm32 | Emu68 |
+| A3000 with a TF4060 | 68060, 50 MHz |
+
+`make check` runs the report's side of both, and more, against profiles recorded on the A3000; no Amiga needed.
 
 ## Limits
 
