@@ -2274,6 +2274,71 @@ def write_html(path, prof, res, samples, times, title, subtitle,
         fh.write(page)
 
 
+
+# ------------------------------------------------------- the chrome trace --
+
+def write_trace(path, prof, res, samples, times):
+    """Chrome Trace Event JSON, which Perfetto and speedscope both read.
+
+    An aggregate ranking cannot show alternation.  If two threads trade the CPU
+    once per packet, a timeline shows the switch rate on its face; a table of
+    shares shows two numbers that add to 100 and say nothing about the order.
+    That is only possible because the samples carry a real clock, with
+    ordinals it would be a picture of the sample index.
+
+    Consecutive samples with the same task, context and function become one
+    duration event, so the file is a few thousand events rather than one per
+    sample.  A run of samples ends where the next one differs OR where the
+    clock says more than two intervals passed, which is the same gap the report
+    calls out: an event is never drawn across time nothing was sampled in.
+    """
+    events = []
+    tids = {}
+    for t, name in prof.tasks.items():
+        tids[t] = len(tids) + 1
+        events.append({"name": "thread_name", "ph": "M", "pid": 1,
+                       "tid": tids[t], "args": {"name": name}})
+
+    gap = 2.0 * prof.colorclock / prof.rate if prof.rate else 0
+
+    cur = None
+    for i, (pc, sr, _fmt, task, _raw) in enumerate(samples):
+        name, module, _halted = res.resolve_sample(pc, sr)
+        tid = tids.setdefault(task, len(tids) + 1)
+        key = (tid, bool(sr & 0x2000), name)
+        broke = cur is not None and (i > 0 and times[i] - times[i - 1] > gap)
+
+        if cur is not None and (cur["key"] != key or broke):
+            events.append({
+                "name": cur["name"], "cat": cur["module"], "ph": "X", "pid": 1,
+                "tid": cur["key"][0],
+                "ts": round(prof.us(cur["start"]), 2),
+                "dur": round(max(prof.us(times[i - 1] - cur["start"]),
+                                 prof.us(gap / 2)), 2),
+                "args": {"context": "interrupt" if cur["key"][1] else "task",
+                         "samples": cur["n"]},
+            })
+            cur = None
+
+        if cur is None:
+            cur = {"key": key, "name": name, "module": module,
+                   "start": times[i], "n": 0}
+        cur["n"] += 1
+
+    if cur is not None:
+        events.append({
+            "name": cur["name"], "cat": cur["module"], "ph": "X", "pid": 1,
+            "tid": cur["key"][0], "ts": round(prof.us(cur["start"]), 2),
+            "dur": round(max(prof.us(times[-1] - cur["start"]),
+                             prof.us(gap / 2)), 2),
+            "args": {"context": "interrupt" if cur["key"][1] else "task",
+                     "samples": cur["n"]},
+        })
+
+    with open(path, "w") as fh:
+        json.dump({"traceEvents": events, "displayTimeUnit": "ms"}, fh)
+    return len(events)
+
 # ---------------------------------------------------------- containment ----
 
 def check_contain(prof, res, samples, path):
@@ -2915,7 +2980,8 @@ def main():
             rc = 1
 
     if args.contain:
-        if not check_contain(prof, res, samples, args.contain):
+        # check_contain() returns the number of failures.
+        if check_contain(prof, res, samples, args.contain):
             rc = 1
 
     return rc

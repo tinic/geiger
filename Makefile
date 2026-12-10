@@ -72,7 +72,11 @@ $(B)/geigerexit: $(B)/obj/geigerexit.o
 $(B)/obj:
 	mkdir -p $@
 
+# The host report against profiles recorded on a real 68060; no Amiga needed.
+check:
+	NM=$(CROSS)nm test/check-host.sh
+
 clean:
 	rm -rf build
 
-.PHONY: all clean
+.PHONY: all check clean

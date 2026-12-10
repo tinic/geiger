@@ -1,0 +1,54 @@
+# Build Geiger with the AmigaPorts toolchain release and check the host report
+# against profiles recorded on a real 68060 (test/check-host.sh).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  TOOLCHAIN: v16.2-rc27
+  TARBALL: m68k-amigaos-gcc-16.2-rc27-x86_64-linux.tar.xz
+
+jobs:
+  build-and-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain (cached)
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/toolchain
+          key: amigaports-${{ env.TOOLCHAIN }}
+
+      - name: Download the toolchain
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/toolchain
+          curl -sSfL -o /tmp/tc.tar.xz \
+            "https://github.com/AmigaPorts/m68k-amigaos-gcc/releases/download/$TOOLCHAIN/$TARBALL"
+          tar -xJf /tmp/tc.tar.xz -C ~/toolchain
+
+      - name: Build
+        run: make -j4 CROSS=$HOME/toolchain/m68k-amigaos-gcc-16.2/bin/m68k-amigaos-
+
+      - name: Check the host report
+        run: make check CROSS=$HOME/toolchain/m68k-amigaos-gcc-16.2/bin/m68k-amigaos-
+
+      - name: Keep the programs
+        uses: actions/upload-artifact@v4
+        with:
+          name: geiger
+          path: |
+            build/Geiger
+            build/geigerspin
+            build/geigerchain
+            build/geigerchain-nofp
+            build/geigerexit
+            build/*.map
+            host/geiger-report
+            host/lvo-names.txt
+            doc/Geiger.guide

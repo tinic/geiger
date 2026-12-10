@@ -1,3 +1,5 @@
-build/
+/build/
 *.prof
 *.ranges
+!test/data/**/*.prof
+!test/data/**/*.ranges

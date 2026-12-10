@@ -1,0 +1,7 @@
+range spin_a 0x08d912f4 0x08d91304
+range spin_b 0x08d91304 0x08d91318
+range spin_c 0x08d91318 0x08d91330
+ms spin_a 1760
+ms spin_b 1200
+ms spin_c 880
+ms exec 3640

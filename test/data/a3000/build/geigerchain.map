@@ -1,0 +1,214 @@
+Archive member included to satisfy reference by file (symbol)
+
+/home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnix20.a(__nocommandline.o)
+                              /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o (__nocommandline)
+/home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnixmain.a(__stdiowin.o)
+                              /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnix20.a(__nocommandline.o) (__stdiowin)
+/home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnix.a(__initcpp.o)
+                              /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o (__initcpp)
+/home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnix.a(__initlibraries.o)
+                              /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o (__initlibraries)
+/home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/libstubs.a(dos.o)
+                              build/obj/geigerchain.o (DOSBase)
+
+Allocating common symbols
+Common symbol       size              file
+
+_WBenchMsg          0x4               /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o
+__argv              0x4               /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o
+__commandlen        0x4               /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o
+__oslibversion      0x4               /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnix.a(__initlibraries.o)
+__commandline       0x4               /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o
+__env               0x4               /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o
+__argc              0x4               /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o
+
+Discarded input sections
+
+ .bss           0x00000000        0x0 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnix.a(__initlibraries.o)
+
+Memory Configuration
+
+Name             Origin             Length             Attributes
+*default*        0x00000000         0xffffffff
+
+Linker script and memory map
+
+LOAD /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o
+LOAD build/obj/geigerchain.o
+START GROUP
+LOAD /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnix20.a
+LOAD /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnixmain.a
+LOAD /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnix.a
+LOAD /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/libstubs.a
+LOAD /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/libamiga.a
+LOAD /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/libgcc.a
+LOAD /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/libatomic.a
+END GROUP
+                [!provide]                        PROVIDE (___machtype = 0x0)
+                0x00000000                        . = 0x0
+
+.text           0x00000000      0x700
+                0x00000000                        __stext = .
+ *(.text)
+ .text          0x00000000       0xd8 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o
+                0x00000000                start
+                0x00000064                _exit
+                0x00000064                exit
+                0x0000007c                _Exit
+                0x0000007c                ___exit
+                0x000000d4                __main
+ .text          0x000000d8      0x160 build/obj/geigerchain.o
+                0x000000ea                chain_leaf
+                0x00000132                chain_mid
+                0x00000152                chain_outer_a
+                0x00000172                chain_outer_b
+                0x000001b8                main
+ .text          0x00000238      0x260 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnix20.a(__nocommandline.o)
+                0x00000238                __nocommandline
+                0x00000412                __exitcommandline
+ .text          0x00000498       0x1c /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnixmain.a(__stdiowin.o)
+ .text          0x000004b4       0x40 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnix.a(__initcpp.o)
+                0x000004b4                __initcpp
+                0x000004d6                __exitcpp
+ .text          0x000004f4      0x1bc /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnix.a(__initlibraries.o)
+                0x00000578                __initlibraries
+                0x00000620                __exitlibraries
+ .text          0x000006b0        0xc /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/libstubs.a(dos.o)
+ *(.text.main)
+ *(.text*)
+ *(_*)
+ *(.rodata*)
+ *(.data.rel.ro*)
+ *(.gnu.linkonce.t.*)
+ *(.gnu.linkonce.r.*)
+ *(.gcc_except_table*)
+ *(SORT_BY_NAME(.list___EH_FRAME*))
+ *(SORT_BY_NAME(.list_*))
+ .list___CTOR_LIST__
+                0x000006bc        0x4 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o
+                0x000006bc                __CTOR_LIST__
+ .list___DTOR_LIST__
+                0x000006c0        0x4 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o
+                0x000006c0                __DTOR_LIST__
+ .list___EXIT_LIST__
+                0x000006c4        0x4 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o
+                0x000006c4                __EXIT_LIST__
+ .list___EXIT_LIST__
+                0x000006c8        0x8 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnix20.a(__nocommandline.o)
+ .list___EXIT_LIST__
+                0x000006d0        0x8 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnix.a(__initcpp.o)
+ .list___EXIT_LIST__
+                0x000006d8        0x8 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnix.a(__initlibraries.o)
+ .list___INIT_LIST__
+                0x000006e0        0x4 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o
+                0x000006e0                __INIT_LIST__
+ .list___INIT_LIST__
+                0x000006e4        0x8 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnix20.a(__nocommandline.o)
+ .list___INIT_LIST__
+                0x000006ec        0x8 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnix.a(__initcpp.o)
+ .list___INIT_LIST__
+                0x000006f4        0x8 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnix.a(__initlibraries.o)
+ *(.end_of_lists)
+ .end_of_lists  0x000006fc        0x4 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o
+                0x00000700                        ___datadata_relocs = .
+                0x00000700                        __etext = .
+                0x00000700                        ___text_size = SIZEOF (.text)
+                0x00000700                        . = ALIGN (0x0)
+
+.data           0x00000700       0x24
+                0x00000700                        __sdata = .
+ *(.data)
+ .data          0x00000700        0xc /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o
+                0x00000700                SysBase
+                0x00000704                __SaveSP
+ .data          0x0000070c        0x4 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnixmain.a(__stdiowin.o)
+                0x0000070c                __stdiowin
+ .data          0x00000710        0x4 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnix.a(__initcpp.o)
+ *(SORT_BY_NAME(.data.*))
+ *(SORT_BY_NAME(.dlist___EH_FRAME_OBJECT*))
+ *(SORT_BY_NAME(.dlist_*))
+ .dlist___LIB_LIST__
+                0x00000714        0x4 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o
+                0x00000714                __LIB_LIST__
+ .dlist___LIB_LIST__
+                0x00000718        0x8 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/libstubs.a(dos.o)
+                0x00000718                DOSBase
+ *(.end_of_dlists)
+ .end_of_dlists
+                0x00000720        0x4 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o
+ *(.data.__EH_FRAME_OBJECT__*)
+ *(.gnu.linkonce.d.*)
+                0x00000724                        __edata = .
+                0x00000024                        ___data_size = SIZEOF (.data)
+
+.bss            0x00000724       0x30
+                0x00000724                        __bss_start = .
+ *(.bss)
+ .bss           0x00000724        0x4 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o
+ .bss           0x00000728        0x4 build/obj/geigerchain.o
+                0x00000728                chain_sink
+ .bss           0x0000072c        0xc /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnix20.a(__nocommandline.o)
+ *(.bss.*)
+ *(COMMON)
+ COMMON         0x00000738       0x18 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/ncrt0.o
+                0x00000738                _WBenchMsg
+                0x0000073c                __argv
+                0x00000740                __commandlen
+                0x00000744                __commandline
+                0x00000748                __env
+                0x0000074c                __argc
+ COMMON         0x00000750        0x4 /home/turo/ai/claudecode-gcc16speed/tc-ci/bin/../lib/gcc/m68k-amigaos/16/../../../../m68k-amigaos/lib/../libnix/lib/libnix.a(__initlibraries.o)
+                0x00000750                __oslibversion
+                0x00000754                        __end = .
+                0x00000030                        ___bss_size = SIZEOF (.bss)
+
+.datachip
+ *(.datachip)
+
+.bsschip
+ *(.bsschip)
+
+.debug_frame
+ *(.debug_frame)
+
+.debug_info
+ *(.debug_info)
+ *(.gnu.linkonce.wi.*)
+
+.debug_abbrev
+ *(.debug_abbrev)
+
+.debug_loclists
+ *(.debug_loclists)
+
+.debug_aranges
+ *(.debug_aranges)
+
+.debug_rnglists
+ *(.debug_rnglists)
+
+.debug_line
+ *(.debug_line)
+ *(.debug_line.*)
+
+.debug_str
+ *(.debug_str)
+
+.debug_line_str
+ *(.debug_line_str)
+
+.debug_types
+ *(.debug_types)
+
+.debug_macro
+ *(.debug_macro)
+
+.debug_ranges
+ *(.debug_ranges)
+
+.debug_addr
+ *(.debug_addr)
+
+.debug_str_offsets
+ *(.debug_str_offsets)
+OUTPUT(build/geigerchain amiga)
