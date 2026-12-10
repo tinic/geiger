@@ -1199,6 +1199,255 @@ def write_folded(path, folded):
             fh.write("%s %d\n" % (stack, n))
 
 
+
+# ---------------------------------------------------------------- graphs --
+#
+# Flame graphs with nothing but the standard library: --svg writes a static
+# SVG (hover any frame for its numbers), --html a single self-contained page
+# with click-to-zoom, search and a table.  No flamegraph.pl, no Perl, no
+# network: both files open in any browser as they are.
+#
+# Colour says what kind of code a frame is, never how hot it is (width does
+# that).  The three code kinds take the first three slots of a palette
+# validated for colour-vision deficiency on every pair; idle and unattributed
+# time are neutrals, because they are not code anyone can change.
+
+GRAPH_KINDS = [
+    # kind,          label,                         light,     dark
+    ("program",      "the program",                 "#257de0", "#338ced"),
+    ("library",      "libraries and devices",       "#f47230", "#e76624"),
+    ("kickstart",    "Kickstart and Exec",          "#00b894", "#00a888"),
+    ("idle",         "idle",                        "#c9c9c9", "#4a4a4a"),
+    ("unattributed", "unattributed",                "#9a9a9a", "#6e6e6e"),
+    ("task",         "task",                        "#e6e6e6", "#2e2e2e"),
+]
+_KIND_LIGHT = {k: l for k, _n, l, _d in GRAPH_KINDS}
+
+
+def frame_kind(name, module):
+    m = (module or "").lower()
+    n = (name or "").lower()
+    if n.startswith("idle") or m == "idle":
+        return "idle"
+    if "unattributed" in m or "unattributed" in n:
+        return "unattributed"
+    if m.startswith("exec.library") or "kickstart" in m or n.startswith("exec.library"):
+        return "kickstart"
+    if (".library" in m or ".device" in m or ".resource" in m or "/" in m
+            or "(the profiler)" in m):
+        return "library"
+    return "program"
+
+
+def graph_stacks(prof, res, samples):
+    """[(frames, count)], frames = [(name, kind)] from the task down."""
+    out = defaultdict(int)
+    base = getattr(prof, "phase_start", 0)
+    for k, (pc, sr, _fmt, task, _t) in enumerate(samples):
+        name, module, idle = res.resolve_sample(pc, sr)
+        frames = [(prof.tasks.get(task, "$%08x" % task), "task")]
+        if idle:
+            frames.append(("idle", "idle"))
+        else:
+            chain = sample_chain(prof, res, base + k)
+            if chain:
+                for w in reversed(chain):
+                    fn, mod = res.resolve(w - 2)
+                    frames.append((fn, frame_kind(fn, mod)))
+            else:
+                frames.append((module, frame_kind(module, module)))
+            frames.append((name, frame_kind(name, module)))
+        out[tuple(frames)] += 1
+    return list(out.items())
+
+
+def graph_tree(stacks):
+    """{name, kind, value, children{}} with value = samples at or under it."""
+    root = {"n": "all", "k": "task", "v": 0, "c": {}}
+    for frames, count in stacks:
+        node = root
+        node["v"] += count
+        for name, kind in frames:
+            key = (name, kind)
+            child = node["c"].get(key)
+            if child is None:
+                child = node["c"][key] = {"n": name, "k": kind, "v": 0, "c": {}}
+            child["v"] += count
+            node = child
+    return root
+
+
+def _tree_json(node):
+    kids = sorted(node["c"].values(), key=lambda x: -x["v"])
+    return {"n": node["n"], "k": node["k"], "v": node["v"],
+            "c": [_tree_json(c) for c in kids]}
+
+
+def self_table(stacks, top=40):
+    """Samples in each function itself (the last frame), for the table."""
+    selfs = defaultdict(int)
+    kinds = {}
+    for frames, count in stacks:
+        name, kind = frames[-1]
+        selfs[name] += count
+        kinds[name] = kind
+    total = sum(selfs.values()) or 1
+    return [(n, kinds[n], c, 100.0 * c / total)
+            for n, c in sorted(selfs.items(), key=lambda kv: -kv[1])[:top]]
+
+
+def _esc(s):
+    return (str(s).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+def write_svg(path, stacks, title):
+    """A static icicle: the task at the top, each callee below its caller,
+    width = share of samples.  <title> on every frame gives the browser's own
+    hover tooltip; nothing else is needed to read it."""
+    tree = graph_tree(stacks)
+    total = tree["v"] or 1
+    W, ROW, PAD, TOP = 1200.0, 18, 10, 64
+    rows = []
+
+    def walk(node, x, depth):
+        for c in sorted(node["c"].values(), key=lambda x: -x["v"]):
+            w = (W - 2 * PAD) * c["v"] / total
+            if w >= 0.5:
+                rows.append((x, depth, w, c))
+                walk(c, x, depth + 1)
+            x += w
+
+    walk(tree, PAD, 0)
+    depth = 1 + max([d for _x, d, _w, _c in rows] or [0])
+    H = TOP + depth * ROW + 40
+    o = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" '
+         'viewBox="0 0 %d %d" font-family="Menlo,Consolas,monospace" '
+         'font-size="11">' % (W, H, W, H),
+         '<rect width="100%%" height="100%%" fill="#ffffff"/>',
+         '<text x="%d" y="22" font-size="15" fill="#191919">%s</text>'
+         % (PAD, _esc(title)),
+         '<text x="%d" y="40" fill="#666666">%d samples.  Width is the share '
+         'of samples; colour is the kind of code.  Hover a frame for its '
+         'numbers.</text>' % (PAD, total)]
+    lx = PAD
+    for kind, label, light, _dark in GRAPH_KINDS:
+        if kind == "task":
+            continue
+        o.append('<rect x="%d" y="48" width="10" height="10" rx="2" fill="%s"/>'
+                 '<text x="%d" y="57" fill="#666666">%s</text>'
+                 % (lx, light, lx + 14, _esc(label)))
+        lx += 22 + 7 * len(label)
+    for x, d, w, c in rows:
+        y = TOP + d * ROW
+        pct = 100.0 * c["v"] / total
+        o.append('<g><title>%s\n%d samples, %.1f%%</title>'
+                 '<rect x="%.1f" y="%d" width="%.1f" height="%d" rx="2" '
+                 'fill="%s" stroke="#ffffff" stroke-width="1"/>'
+                 % (_esc(c["n"]), c["v"], pct, x, y, max(w - 1, 0.5), ROW - 2,
+                    _KIND_LIGHT[c["k"]]))
+        chars = int((w - 6) / 6.7)
+        if chars >= 3:
+            label = c["n"] if len(c["n"]) <= chars else c["n"][:chars - 1] + "…"
+            o.append('<text x="%.1f" y="%d" fill="#191919">%s</text>'
+                     % (x + 3, y + 12, _esc(label)))
+        o.append('</g>')
+    o.append('</svg>')
+    with open(path, "w") as fh:
+        fh.write("\n".join(o))
+    return len(rows)
+
+
+HTML_PAGE = r"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>@@TITLE@@</title>
+<style>
+.viz-root{color-scheme:light;--surface-1:#fff;--surface-2:#f4f4f4;--text-primary:#191919;
+ --text-secondary:#666;--rule:#e2e2e2;--hit:#191919;@@LIGHT@@}
+@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .viz-root{color-scheme:dark;
+ --surface-1:#191919;--surface-2:#222;--text-primary:#efefef;--text-secondary:#9c9c9c;--rule:#333;--hit:#efefef;@@DARK@@}}
+:root[data-theme="dark"] .viz-root{color-scheme:dark;--surface-1:#191919;--surface-2:#222;
+ --text-primary:#efefef;--text-secondary:#9c9c9c;--rule:#333;--hit:#efefef;@@DARK@@}
+body{margin:0}.viz-root{background:var(--surface-1);color:var(--text-primary);
+ font:13px/1.4 -apple-system,Segoe UI,Helvetica,Arial,sans-serif;min-height:100vh;padding:20px 24px;box-sizing:border-box}
+h1{font-size:18px;font-weight:600;margin:0 0 4px}.sub{color:var(--text-secondary);margin:0 0 14px}
+.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.bar input{font:inherit;padding:4px 8px;border:1px solid var(--rule);border-radius:6px;background:var(--surface-1);color:inherit;width:260px}
+.bar button{font:inherit;padding:4px 10px;border:1px solid var(--rule);border-radius:6px;background:var(--surface-2);color:inherit;cursor:pointer}
+.legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--text-secondary);margin-bottom:10px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+#crumbs{color:var(--text-secondary);margin-bottom:6px;min-height:18px}
+#crumbs a{color:var(--text-primary);cursor:pointer;text-decoration:underline}
+#graph{position:relative;width:100%;font:11px Menlo,Consolas,monospace}
+.f{position:absolute;height:17px;border-radius:2px;box-sizing:border-box;overflow:hidden;white-space:nowrap;
+ text-overflow:ellipsis;padding:1px 4px;color:#191919;cursor:pointer;border-right:1px solid var(--surface-1)}
+.f.dim{opacity:.25}.f.hit{outline:2px solid var(--hit);outline-offset:-2px}
+#tip{position:fixed;pointer-events:none;background:var(--surface-1);color:var(--text-primary);border:1px solid var(--rule);
+ border-radius:6px;padding:6px 8px;box-shadow:0 2px 8px rgba(0,0,0,.18);display:none;max-width:520px;font-size:12px}
+#tip b{font-weight:600;word-break:break-all}#tip span{color:var(--text-secondary)}
+table{border-collapse:collapse;margin-top:22px;font-size:12px}
+th{text-align:left;color:var(--text-secondary);font-weight:500;border-bottom:1px solid var(--rule);padding:4px 12px 4px 0}
+td{padding:3px 12px 3px 0;border-bottom:1px solid var(--rule)}td.n{text-align:right;font-variant-numeric:tabular-nums}
+td i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px}
+</style></head><body><div class="viz-root">
+<h1>@@TITLE@@</h1><p class="sub">@@SUB@@</p>
+<div class="bar"><input id="q" placeholder="Search frames (text or /regex/)"><button id="reset">Reset zoom</button><span id="found"></span></div>
+<div class="legend" id="legend"></div><div id="crumbs"></div><div id="graph"></div><div id="tip"></div>
+<table><thead><tr><th>Function, by samples in it</th><th>Kind</th><th class="n">Samples</th><th class="n">Share</th></tr></thead><tbody id="tbl"></tbody></table>
+</div>
+<script>
+const TREE=@@TREE@@, KINDS=@@KINDS@@, TABLE=@@TABLE@@;
+const g=document.getElementById('graph'),tip=document.getElementById('tip'),crumbs=document.getElementById('crumbs');
+const ROW=19;let root=TREE,path=[TREE],query=null;
+document.getElementById('legend').innerHTML=KINDS.filter(k=>k[0]!=='task').map(k=>`<span><i style="background:var(--k-${k[0]})"></i>${k[1]}</span>`).join('');
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function match(n){if(!query)return false;return query.test?query.test(n):n.toLowerCase().includes(query)}
+function draw(){g.innerHTML='';const W=g.clientWidth,tot=root.v||1;let maxd=0,matched=0;const frag=document.createDocumentFragment();
+ (function walk(n,x,d){let cx=x;for(const c of n.c){const w=W*c.v/tot;if(w<0.6){cx+=w;continue}
+  const e=document.createElement('div');e.className='f';e.style.left=cx+'px';e.style.top=(d*ROW)+'px';e.style.width=Math.max(w,1)+'px';
+  e.style.background=`var(--k-${c.k})`;e.style.color=`var(--t-${c.k})`;if(w>28)e.textContent=c.n;e._n=c;
+  if(query){if(match(c.n)){e.classList.add('hit');matched+=0}else e.classList.add('dim')}
+  frag.appendChild(e);maxd=Math.max(maxd,d);walk(c,cx,d+1);cx+=w}})(root,0,0);
+ g.appendChild(frag);g.style.height=((maxd+1)*ROW+4)+'px';
+ if(query){let s=0;(function cnt(n){if(match(n.n)){s+=n.v;return}n.c.forEach(cnt)})(root);
+  document.getElementById('found').textContent=`${s} samples (${(100*s/tot).toFixed(1)}%) match`}else document.getElementById('found').textContent='';
+ crumbs.innerHTML=path.map((p,i)=>i<path.length-1?`<a data-i="${i}">${esc(p.n)}</a>`:esc(p.n)).join(' › ')}
+crumbs.onclick=e=>{const i=e.target.dataset.i;if(i===undefined)return;path=path.slice(0,+i+1);root=path[path.length-1];draw()};
+g.onclick=e=>{const n=e.target._n;if(!n||!n.c.length)return;const p=[];(function find(x,trail){if(x===n){p.push(...trail,x);return true}
+ return x.c.some(c=>find(c,[...trail,x]))})(TREE,[]);path=p;root=n;draw()};
+g.onmousemove=e=>{const n=e.target._n;if(!n){tip.style.display='none';return}
+ tip.innerHTML=`<b>${esc(n.n)}</b><br><span>${n.v} samples, ${(100*n.v/TREE.v).toFixed(1)}% of all, ${(100*n.v/(root.v||1)).toFixed(1)}% of the view</span>`;
+ tip.style.display='block';const x=Math.min(e.clientX+14,innerWidth-tip.offsetWidth-8);tip.style.left=x+'px';tip.style.top=(e.clientY+14)+'px'};
+g.onmouseleave=()=>tip.style.display='none';
+document.getElementById('reset').onclick=()=>{root=TREE;path=[TREE];draw()};
+document.getElementById('q').oninput=e=>{const v=e.target.value.trim();if(!v)query=null;else if(v.length>2&&v[0]==='/'&&v.endsWith('/')){try{query=new RegExp(v.slice(1,-1),'i')}catch(_){query=null}}else query=v.toLowerCase();draw()};
+document.getElementById('tbl').innerHTML=TABLE.map(r=>`<tr><td><i style="background:var(--k-${r[1]})"></i>${esc(r[0])}</td><td>${esc(KINDS.find(k=>k[0]===r[1])[1])}</td><td class="n">${r[2]}</td><td class="n">${r[3].toFixed(1)}%</td></tr>`).join('');
+addEventListener('resize',draw);draw();
+</script></body></html>
+"""
+
+
+def write_html(path, stacks, title, subtitle):
+    import json
+    tree = _tree_json(graph_tree(stacks))
+    # Text on a frame follows the frame: dark ink on the coloured and light
+    # fills, light ink on the dark neutrals of dark mode.
+    light = "".join("--k-%s:%s;--t-%s:#191919;" % (k, l, k)
+                    for k, _n, l, _d in GRAPH_KINDS)
+    dark = "".join("--k-%s:%s;--t-%s:%s;" % (k, d, k,
+                   "#efefef" if k in ("task", "idle", "unattributed") else "#191919")
+                   for k, _n, _l, d in GRAPH_KINDS)
+    page = (HTML_PAGE.replace("@@TITLE@@", _esc(title))
+            .replace("@@SUB@@", _esc(subtitle))
+            .replace("@@LIGHT@@", light).replace("@@DARK@@", dark)
+            .replace("@@KINDS@@", json.dumps([[k, n] for k, n, _l, _d in GRAPH_KINDS]))
+            .replace("@@TABLE@@", json.dumps(self_table(stacks)))
+            .replace("@@TREE@@", json.dumps(tree, separators=(",", ":"))
+                     .replace("</", "<\\/")))
+    with open(path, "w") as fh:
+        fh.write(page)
+
 # ------------------------------------------------------- the chrome trace --
 
 def write_trace(path, prof, res, samples, times):
@@ -1470,6 +1719,9 @@ def main():
                                      "flamegraph.pl, inferno)")
     ap.add_argument("--trace", help="write Chrome Trace Event JSON here "
                                     "(Perfetto, speedscope)")
+    ap.add_argument("--svg", help="write a flame graph here, a static SVG")
+    ap.add_argument("--html", help="write a flame graph here, one self-contained "
+                                   "page with zoom, search and a table")
     ap.add_argument("--contain", help="verify against a geigerspin ranges file")
     ap.add_argument("--expect-stack", action="append", default=[],
                     metavar="LEAF<CALLER<...",
@@ -1850,6 +2102,24 @@ def main():
         print("wrote %s, %d unique stacks.  Drop it on speedscope.app, or"
               % (args.folded, len(folded)))
         print("  flamegraph.pl %s > %s.svg" % (args.folded, args.folded))
+
+    if args.svg or args.html:
+        stacks = graph_stacks(prof, res, samples)
+        what = os.path.basename(args.exe) if args.exe else "the whole machine"
+        title = "Geiger: %s" % what
+        sub = ("%d samples at %d Hz%s, %s." %
+               (len(samples), prof.rate,
+                ", with call stacks" if prof.stacks else "",
+                args.phase if args.phase else "whole run"))
+        if args.svg:
+            n = write_svg(args.svg, stacks, title)
+            print()
+            print("wrote %s, %d frames.  Open it in a browser." % (args.svg, n))
+        if args.html:
+            write_html(args.html, stacks, title, sub)
+            print()
+            print("wrote %s.  Open it in a browser: click a frame to zoom, "
+                  "search with the box." % args.html)
 
     if args.trace:
         n = write_trace(args.trace, prof, res, samples, times)
