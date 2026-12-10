@@ -137,6 +137,58 @@ head -c 700 build/geigerchain > "$OUT/cut.exe"
 refuse "a truncated executable is refused" \
     $G chain.prof --exe "$OUT/cut.exe"
 
+# A stripped program: functions are found from its own calls.  The boundaries
+# must be the real ones, so strip geigerchain and compare with its symbols.
+STRIP=${NM%nm}strip
+if "$STRIP" -o "$OUT/chain-stripped" build/geigerchain 2>/dev/null; then
+    $G chain.prof --exe "$OUT/chain-stripped" --json "$OUT/stripped.json" > /dev/null 2>&1 || true
+    check "a stripped program is named by its call targets, at the real entries" python3 - "$OUT/stripped.json" "$NM" <<'PY'
+import json, subprocess, sys
+d = json.load(open(sys.argv[1]))
+assert d["status"] == "ok", d["status"]
+assert any(w["code"] == "call-targets" for w in d["quality"]["warnings"])
+syms = {}
+for line in subprocess.run([sys.argv[2], "build/geigerchain"], capture_output=True, text=True).stdout.splitlines():
+    f = line.split()
+    if len(f) == 3 and f[1] in "tT":
+        syms[f[2].lstrip("_")] = int(f[0], 16)
+top = d["functions"][0]["name"]
+assert top == "sub_%x" % syms["chain_leaf"], (top, hex(syms["chain_leaf"]))
+callers = {c["name"] for c in d["callgraph"]["sub_%x" % syms["chain_leaf"]]["callers"]}
+assert callers == {"sub_%x" % syms["chain_mid"], "sub_%x" % syms["chain_outer_b"]}, callers
+PY
+else
+    echo "skip a stripped program (no $STRIP)"
+fi
+check "hunk layouts other than GCC's are named per hunk; call targets need relocations" python3 - "$R" <<'PY'
+import importlib.machinery, importlib.util, os, struct, sys, tempfile
+loader = importlib.machinery.SourceFileLoader("gr", sys.argv[1])
+spec = importlib.util.spec_from_loader("gr", loader); gr = importlib.util.module_from_spec(spec); loader.exec_module(gr)
+# code0: BSR.W to $10, JSR abs.l $20 (relocated into hunk 0), "ab" text (a BSR.B
+# lookalike), JSR abs.l $30 with no relocation; code1: BSR.W to itself +4.
+c0 = bytearray(64)
+struct.pack_into(">HH", c0, 0, 0x6100, 0x0e)            # at 0: BSR.W -> 2+14 = 16
+struct.pack_into(">HL", c0, 4, 0x4EB9, 0x20)            # at 4: JSR $20, relocated
+struct.pack_into(">BB", c0, 10, 0x61, 0x62)             # "ab": not a call
+struct.pack_into(">HL", c0, 12, 0x4EB9, 0x30)           # JSR $30, NOT relocated
+c1 = bytearray(8); struct.pack_into(">HH", c1, 0, 0x6100, 0x02)
+def hunk(kind, data): return struct.pack(">LL", kind, len(data) // 4) + bytes(data)
+blob = struct.pack(">LLLLL", 0x3F3, 0, 3, 0, 2) + struct.pack(">3L", 16, 2, 1)
+blob += hunk(0x3E9, c0) + struct.pack(">LLLL", 0x3EC, 1, 0, 6) + struct.pack(">L", 0) + struct.pack(">L", 0x3F2)
+blob += hunk(0x3E9, c1) + struct.pack(">L", 0x3F2)
+blob += struct.pack(">LL", 0x3EA, 1) + b"\0" * 4 + struct.pack(">L", 0x3F2)
+with tempfile.NamedTemporaryFile(delete=False) as fh:
+    fh.write(blob)
+try:
+    assert gr.hunk_sizes(fh.name) == [64, 8, 4]
+    h = gr.parse_hunks(fh.name)
+    assert gr.section_names(h) == ["code0", "code1", "data2"], gr.section_names(h)
+    assert gr.call_targets(h[0]["data"], h[0]["relocs"], 0) == [0x10, 0x20], gr.call_targets(h[0]["data"], h[0]["relocs"], 0)
+    assert gr.call_targets(h[1]["data"], h[1]["relocs"], 1) == [4]
+finally:
+    os.unlink(fh.name)
+PY
+
 # The same checks must reject what is wrong.
 python3 -c "
 for l in open('spin.ranges'):

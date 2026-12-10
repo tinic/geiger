@@ -76,6 +76,8 @@ PRK_TARGET, PRK_PROFILER, PRK_LIB, PRK_MEMORY, PRK_LIBSEG, PRK_RESIDENT = 0, 1, 
 
 CCK_LINE = 227
 
+CPU_LIBS = ("68040.library", "68060.library")
+
 # A sample near no jump-table target is named by the nearest preceding one only
 # if it is NEAR one.  Kickstart entry points are dense enough that 12 KB is
 # generous; past that the name would be a guess, and the module range takes
@@ -403,6 +405,123 @@ def check_hunks(path, blob, off, count):
     if idx < count:
         die("%s: holds %d of the %d hunks its header lists; truncated or corrupt"
             % (path, idx, count))
+
+
+def parse_hunks(path):
+    """[{kind, size, data, relocs, syms}] per hunk, in load order.
+
+    kind is "code", "data" or "bss"; data the hunk's bytes; relocs
+    {offset in this hunk: hunk the longword there points into}; syms
+    [(offset, name)] from HUNK_SYMBOL.  hunk_sizes() has already proved the
+    file whole, so this only reads it."""
+    with open(path, "rb") as fh:
+        blob = fh.read()
+    off = 4
+    while True:
+        n = struct.unpack_from(">L", blob, off)[0]
+        off += 4
+        if n == 0:
+            break
+        off += n * 4
+    _t, first, last = struct.unpack_from(">3L", blob, off)
+    off += 12
+    for _ in range(last - first + 1):
+        raw = struct.unpack_from(">L", blob, off)[0]
+        off += 8 if (raw & 0xC0000000) == 0xC0000000 else 4
+    hunks, cur = [], None
+    kinds = {0x3E9: "code", 0x3EA: "data", 0x3EB: "bss"}
+    while off + 4 <= len(blob) and len(hunks) <= last - first:
+        kind = struct.unpack_from(">L", blob, off)[0] & 0x3FFFFFFF
+        off += 4
+        if kind in kinds:
+            n = struct.unpack_from(">L", blob, off)[0] * 4
+            off += 4
+            cur = {"kind": kinds[kind], "size": n, "data": b"", "relocs": {},
+                   "syms": []}
+            if kind != 0x3EB:
+                cur["data"] = blob[off:off + n]
+                off += n
+        elif kind in (0x3EC, 0x3ED, 0x3EE):
+            while True:
+                cnt = struct.unpack_from(">L", blob, off)[0]
+                off += 4
+                if cnt == 0:
+                    break
+                target = struct.unpack_from(">L", blob, off)[0]
+                for k in range(cnt):
+                    at = struct.unpack_from(">L", blob, off + 4 + 4 * k)[0]
+                    if cur is not None and kind == 0x3EC:
+                        cur["relocs"][at] = target
+                off += 4 + cnt * 4
+        elif kind in (0x3F7, 0x3FC, 0x3FD):
+            start = off
+            while True:
+                cnt = struct.unpack_from(">H", blob, off)[0]
+                off += 2
+                if cnt == 0:
+                    break
+                target = struct.unpack_from(">H", blob, off)[0]
+                for k in range(cnt):
+                    at = struct.unpack_from(">H", blob, off + 2 + 2 * k)[0]
+                    if cur is not None and kind == 0x3FC:
+                        cur["relocs"][at] = target
+                off += 2 + cnt * 2
+            if (off - start) & 2:
+                off += 2
+        elif kind == 0x3F0:
+            while True:
+                ln = struct.unpack_from(">L", blob, off)[0] & 0xFFFFFF
+                off += 4
+                if ln == 0:
+                    break
+                name = blob[off:off + ln * 4].split(b"\0")[0].decode("latin-1")
+                value = struct.unpack_from(">L", blob, off + ln * 4)[0]
+                if cur is not None and name:
+                    cur["syms"].append((value, name))
+                off += ln * 4 + 4
+        elif kind == 0x3F1:
+            n = struct.unpack_from(">L", blob, off)[0] * 4
+            off += 4 + n
+        elif kind == 0x3F2:
+            if cur is not None:
+                hunks.append(cur)
+            cur = None
+        else:
+            break
+    return hunks
+
+
+def section_names(hunks):
+    """GCC's layout keeps the names nm and the map use; any other layout,
+    several code hunks from SAS/C, vbcc or an assembler, gets one name per
+    hunk, so the second code hunk is not called ".data"."""
+    kinds = [h["kind"] for h in hunks]
+    if kinds == ["code", "data", "bss"][:len(kinds)]:
+        return [".text", ".data", ".bss"][:len(kinds)]
+    return ["%s%d" % (k, i) for i, k in enumerate(kinds)]
+
+
+def call_targets(code, relocs, hunk):
+    """Offsets in this code hunk that some instruction calls: BSR.W, BSR.L,
+    JSR d16(PC), and JSR abs.l whose operand the hunk's relocations say
+    points into this hunk.  Every call target is a function entry, so in a
+    stripped program they mark where functions begin.  BSR.B is left out:
+    "a" is $61, and strings would make up targets."""
+    out = set()
+    n = len(code)
+    for i in range(0, n - 3, 2):
+        w = (code[i] << 8) | code[i + 1]
+        t = None
+        if w == 0x6100 or w == 0x4EBA:                      # BSR.W, JSR d16(PC)
+            d = struct.unpack_from(">h", code, i + 2)[0]
+            t = i + 2 + d
+        elif w == 0x61FF and i + 6 <= n:                    # BSR.L
+            t = i + 2 + struct.unpack_from(">l", code, i + 2)[0]
+        elif w == 0x4EB9 and i + 6 <= n and relocs.get(i + 2) == hunk:
+            t = struct.unpack_from(">L", code, i + 2)[0]    # JSR abs.l
+        if t is not None and 0 <= t < n and not t & 1:
+            out.add(t)
+    return sorted(out)
 
 
 def hunk_code(path):
@@ -880,7 +999,14 @@ class Resolver:
 
         # Hunk index -> section name.  ld emits .text, .data, .bss in that
         # order and the loader keeps it, which the size check above confirms.
-        self.sections = [".text", ".data", ".bss"][:len(segs)]
+        # Any other layout is named from the executable, hunk by hunk.
+        self.hunks = parse_hunks(exe) if exe and self.reloc_ok and sizes else []
+        self.sections = (section_names(self.hunks) if self.hunks else
+                         [".text", ".data", ".bss"][:len(segs)])
+        self.guessed = 0
+        if self.hunks:
+            symtab = self._complete_symbols(symtab, exe)
+        self.symtab = symtab
 
         self.sorted_syms = {}
         for sec, rows in symtab.items():
@@ -1029,6 +1155,29 @@ class Resolver:
     # The same few addresses and stacks recur all run long (a hot loop is a
     # few dozen PCs), so each is resolved once: on a ten-minute profile,
     # 600,000 samples, this is most of the report's time.
+    def _complete_symbols(self, symtab, exe):
+        """Names for every code hunk.  A hunk nm could not name (any layout
+        but GCC's) takes its HUNK_SYMBOL names directly; a hunk with none at
+        all, a stripped program, gets its call targets as sub_<offset>, so
+        its samples are grouped by function rather than one row an address."""
+        table = defaultdict(list, {k: list(v) for k, v in symtab.items()})
+        module = os.path.basename(exe)
+        for i, (h, sec) in enumerate(zip(self.hunks, self.sections)):
+            if h["kind"] != "code" or table.get(sec):
+                continue
+            if h["syms"]:
+                table[sec] = sorted(set((v, n, module) for v, n in h["syms"]))
+                continue
+            starts = call_targets(h["data"], h["relocs"], i)
+            if starts and starts[0] != 0:
+                starts = [0] + starts
+            pre = "sub_" if self.sections.count(sec) and sum(
+                1 for x in self.hunks if x["kind"] == "code") == 1 else "sub_%d_" % i
+            table[sec] = [(t, "%s%x" % (pre, t), module + " (no symbols)")
+                          for t in starts]
+            self.guessed += len(starts)
+        return dict(table)
+
     def call_chain(self, words, scanned):
         key = (tuple(words), scanned)
         got = self._chain_cache.get(key)
@@ -1046,7 +1195,17 @@ class Resolver:
     def resolve(self, pc):
         got = self._pc_cache.get(pc)
         if got is None:
-            got = self._pc_cache[pc] = self._resolve(pc)
+            got = self._resolve(pc)
+            # The 68040/060 support libraries' private code is the CPU's
+            # support: cache and MMU control that Exec's cache calls reach
+            # through Supervisor(), and the trap handlers that emulate what
+            # the CPU lacks.  The samples cannot tell which; say what it is
+            # rather than "+$804".  Measured on an A3000: one offset, in
+            # supervisor mode, from six unrelated tasks during disk I/O.
+            if got[1] in CPU_LIBS and "/" not in got[0]:
+                got = ("%s/(CPU support: cache control or emulation)" % got[1],
+                       got[1])
+            self._pc_cache[pc] = got
         return got
 
     def _call_chain(self, words, scanned):
@@ -2764,7 +2923,18 @@ JSON (--json FILE, or - for stdout), schema "geiger-report/1"
   diff       --diff's result: [{name, module, base_ms, ms, delta_ms}]
   timeline   --timeline's slices: [{start_s, end_s, samples, top: [...]}]
   next       the suggested next commands, as argv lists
-  Warning codes: refused-*, overflow, lost-audio, rate-dip, odd-frame,
+  sub_<offset>  a stripped program: no symbols, so functions are found
+                from its own BSR/JSR targets.  Real boundaries, made-up
+                names; a function only ever reached through a pointer is
+                counted under the one before it.
+  68060.library/(CPU support: cache control or emulation)   private code
+                of the 68040/060 support library: cache flushes reached
+                through Exec's cache calls (CacheClearU, CachePreDMA; disk
+                and network DMA, LoadSeg) or the traps that emulate what the
+                CPU lacks (64-bit MUL/DIV, MOVEP, FPU transcendentals).  Many
+                tasks there at once: cache control.  Only the program's own
+                task: likely emulation; recompile it for the CPU (-m68060).
+  Warning codes: call-targets, refused-*, overflow, lost-audio, rate-dip, odd-frame,
   unsampled-high, lost-frames, beam-mismatch, idle-high, few-samples,
   no-symbols, unattributed, frame-corrected (an older Geiger mistimed an
   NTSC frame; the report corrected it from the samples).
@@ -3312,8 +3482,15 @@ def report(args):
         NOTES.add("refused-relocation", "the profile's hunks do not match --exe")
         return 2
 
-    nsym = sum(len(v) for v in symtab.values())
-    print("symbols      %d from %s" % (nsym, args.mapfile or "(none)"))
+    nsym = sum(len(v) for v in res.symtab.values())
+    if res.guessed:
+        print("symbols      none in the program: %d functions found from its "
+              "own calls, named sub_<offset>" % res.guessed)
+        NOTES.add("call-targets", "the program is stripped; its functions are "
+                  "found from call instructions and named sub_<offset>")
+    else:
+        print("symbols      %d from %s" % (nsym, args.mapfile or
+                                          (args.exe and "the executable") or "(none)"))
     print("modules      %d libraries, %d resolved jump-table entries, "
           "%d named ranges" % (prof.nlibs, prof.nlvos, prof.nranges))
     for note in res.libnotes:

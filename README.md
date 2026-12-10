@@ -12,7 +12,7 @@ The name comes from how it keeps time. One audio channel plays two bytes of sile
 
 ## What it does
 
-- **Profiles any program,** whatever compiled it, without recompiling. Function names come from the program's symbol hunks and, for GCC builds, from a linker map. Only GCC programs have been tested so far.
+- **Profiles any program,** whatever compiled it, without recompiling. Function names come from the program's symbol hunks and, for GCC builds, from a linker map. A stripped program still gets its functions, found from its own call instructions and named `sub_<offset>`. Tested with GCC builds and with stripped system and third-party programs (`lha`, `List`).
 - **Sees the whole machine.** It sees time in Kickstart, in libraries and devices, in interrupt handlers and in other tasks, not only in the program. Library functions are named from built-in jump tables for 85 libraries, devices and resources: the whole NDK, plus CyberGraphX, MUI, AHI, ReqTools, XPK and Warp3D (`exec.library/AllocMem`, `timer.device/ReadEClock`, `muimaster.library/MUI_NewObjectA`).
 - **Call stacks:**
   - `CALLS=` follows the frame-pointer chain;
@@ -113,7 +113,7 @@ The report refuses a profile and an executable that do not belong together: it c
 
 ## Getting the most out of it
 
-- **Keep the symbols.** A stripped program can be profiled, but only by module. GCC: do not link with `-s`.
+- **Keep the symbols.** A stripped program is profiled by function too, but its functions are named `sub_<offset>`, and one only ever reached through a pointer counts under the one before it. GCC: do not link with `-s`.
 - **Keep the map and the objects.** With `-Wl,-Map=MyProgram.map` and the object files, the report names file-static functions too. Without them a sample in a static function counts under the global symbol before it.
 - **Compile with `-g`** for source lines; it does not change the code. With m68k-amigaos-gcc, link the program without debug information as usual. The report reads the objects.
 - **For call stacks,** use `CALLS=` if the program was built with frame pointers, `CALLSCAN=32` (or 64) if not. A scanned stack may not reach `main`; the inverted view is made for that.
