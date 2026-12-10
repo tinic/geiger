@@ -2500,8 +2500,10 @@ def function_code(prof, res, samples, exe, nm, mapfile=None, objdir=".",
     the program's hottest functions: its own instructions, from objdump on
     the executable, and the samples that landed on each.  Source lines come
     from the objects' DWARF when they were built with -g."""
-    if not exe or ".text" not in res.sorted_syms:
+    if not exe:
         return {}
+    if ".text" not in res.sections or ".text" not in res.sorted_syms:
+        return raw_function_code(prof, res, samples, nm, most, cap, only)
     addrs, rows = res.sorted_syms[".text"]
     if not addrs:
         return {}
@@ -2584,6 +2586,64 @@ def function_code(prof, res, samples, exe, nm, mapfile=None, objdir=".",
             if src:
                 entry["src"] = src
         out[name] = entry
+    return out
+
+
+def raw_function_code(prof, res, samples, nm, most=60, cap=700, only=None):
+    """function_code() for any hunk layout: the code hunks' own bytes,
+    disassembled as raw 68k, since objdump puts every hunk of such a file
+    at address 0.  No source lines: those come from GCC's objects."""
+    hunks = getattr(res, "hunks", [])
+    per = defaultdict(lambda: defaultdict(int))
+    for pc, _sr, _fmt, _task, _t in samples:
+        hunk, off = res.link_time(pc)
+        if hunk is None or hunk >= len(hunks) or hunks[hunk]["kind"] != "code":
+            continue
+        addrs, rows = res.sorted_syms.get(res.sections[hunk], ([], []))
+        i = bisect.bisect_right(addrs, off) - 1
+        if i < 0:
+            continue
+        end = addrs[i + 1] if i + 1 < len(addrs) else len(hunks[hunk]["data"])
+        per[(rows[i][1], hunk, addrs[i], end)][off] += 1
+    if not per:
+        return {}
+    total = sum(sum(v.values()) for v in per.values()) or 1
+    hot = sorted(per.items(), key=lambda kv: -sum(kv[1].values()))[:most]
+    if only is not None:
+        hot = [kv for kv in per.items() if kv[0][0] == only]
+    objdump = re.sub(r"nm$", "objdump", nm)
+    insn = re.compile(r"^\s*([0-9a-f]+):\s+(?:[0-9a-f]{4} )+\s*(.*)$")
+    out = {}
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        for (name, hunk, start, end), offs in hot:
+            if only is None and sum(offs.values()) * 1000 < total:
+                continue
+            blob = os.path.join(tmp, "h%d" % hunk)
+            if not os.path.exists(blob):
+                with open(blob, "wb") as fh:
+                    fh.write(hunks[hunk]["data"])
+            try:
+                text = subprocess.run([objdump, "-D", "-b", "binary", "-m", "m68k:68060",
+                                       "--start-address=0x%x" % start,
+                                       "--stop-address=0x%x" % end, blob],
+                                      capture_output=True, text=True, check=False).stdout
+            except OSError:
+                return out
+            ins = []
+            for line in text.splitlines():
+                m = insn.match(line)
+                if m:
+                    o = int(m.group(1), 16)
+                    ins.append(["%x" % o, re.sub(r"\s+", " ", m.group(2)).strip(),
+                                offs.get(o, 0), ""])
+            trunc = len(ins) > cap
+            if trunc:
+                k = max(range(len(ins)), key=lambda j: ins[j][2])
+                lo = max(0, min(k - cap // 2, len(ins) - cap))
+                ins = ins[lo:lo + cap]
+            if ins:
+                out[name] = {"ins": ins, "trunc": trunc}
     return out
 
 
@@ -3162,10 +3222,8 @@ def report_function(prof, res, samples, model, want, args):
         if row["kind"] == "program" and not args.exe:
             print("  code       not available: pass --exe (and --map/--objdir")
             print("             with -g objects for source lines)")
-        elif row["kind"] == "program" and ".text" not in res.sections:
-            print("  code       not shown: the code view reads GCC's hunk layout "
-                  "(.text);")
-            print("             this executable's is %s" % ", ".join(res.sections))
+        elif row["kind"] == "program":
+            print("  code       not available for this function")
         else:
             print("  code       only the program's own code is disassembled")
         return out, 0
@@ -3190,7 +3248,7 @@ def report_function(prof, res, samples, model, want, args):
     top_ins = sorted([i for i in ins if i[2]], key=lambda i: -i[2])[:10]
     out["instructions"] = [{"offset": o, "insn": t, "samples": n, "line": w}
                            for o, t, n, w in top_ins]
-    print("  hottest instructions (link-time offset in .text; on PiStorm/Emu68"
+    print("  hottest instructions (offset in its hunk; on PiStorm/Emu68"
           " a sample")
     print("  sits on the FIRST instruction of the JIT block that ran, so read "
           "a block,")
@@ -3198,7 +3256,7 @@ def report_function(prof, res, samples, model, want, args):
     for o, t, n, w in top_ins:
         print("    %6s  %-34s %6d  %5.1f%%  %s"
               % (o, t[:34], n, 100.0 * n / max(1, row["self"]), w))
-    print("  (--html shows the whole function with its source)")
+    print("  (--html shows the whole function%s)" % (", with its source" if lines else ""))
     return out, 0
 
 

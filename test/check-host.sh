@@ -203,7 +203,7 @@ PY
 V=../a1200-emu-vbcc
 check "vbcc -g: names from the symbol hunk, scanned stacks on the right chains" \
     $G $V/geigerchain-vbccg.prof --exe $V/geigerchain-vbccg $CHAINS
-$G $V/geigerchain-vbcc.prof --exe $V/geigerchain-vbcc --json "$OUT/vbcc.json" > /dev/null 2>&1 || true
+$G $V/geigerchain-vbcc.prof --exe $V/geigerchain-vbcc --function sub_3d4 --json "$OUT/vbcc.json" > /dev/null 2>&1 || true
 check "vbcc stripped: functions found at the real entries, callers included" python3 - "$OUT/vbcc.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -211,6 +211,9 @@ d = json.load(open(sys.argv[1]))
 assert d["functions"][0]["name"] == "sub_3d4", d["functions"][0]
 callers = {c["name"] for c in d["callgraph"]["sub_3d4"]["callers"]}
 assert callers == {"sub_410", "sub_430"}, callers
+# The code view of a non-GCC layout, disassembled from the hunk's own bytes.
+ins = d["function"]["instructions"]
+assert ins and all(0x3d4 <= int(i["offset"], 16) < 0x410 for i in ins), ins[:3]
 PY
 
 # The same checks must reject what is wrong.
