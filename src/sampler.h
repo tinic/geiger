@@ -278,7 +278,7 @@ BOOL        prof_start(ULONG max_samples, ULONG rate_hz, ULONG channel);
  * chain (a5).  scan TRUE: the top of the stack, copied, for the host to pick
  * return addresses out of.  Call before prof_start(); depth 0 turns it off.
  */
-#define PROF_MAX_STACK  32UL
+#define PROF_MAX_STACK  64UL
 
 VOID        prof_set_stacks(ULONG depth, BOOL scan);
 
