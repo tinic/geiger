@@ -1566,6 +1566,9 @@ def report_lines(prof, res, samples, mapfile, objdir, nm, top):
     if not lines:
         print("  no line information: compile the program with -g (the hunk")
         print("  executable may still be stripped; the objects are what is read)")
+    shown = display_names(list(set(funcs.values())), nm)
+    for where in funcs:
+        funcs[where] = shown.get(funcs[where], funcs[where])
     for where, n in sorted(lines.items(), key=lambda kv: -kv[1])[:top]:
         short = where if len(where) <= 50 else "\u2026" + where[-49:]
         print("  %-50s %-16s %6d %5.1f%%" % (short, funcs[where][:16], n,
@@ -2822,10 +2825,12 @@ def main():
               % ("function", "module", "samples", "share"))
     print("-" * 80)
     cum = 0
-    for i, ((name, module), n) in enumerate(
-            sorted(by_fn.items(), key=lambda kv: -kv[1])):
+    ranked = sorted(by_fn.items(), key=lambda kv: -kv[1])
+    shown = display_names([nm_ for (nm_, _m), _n in ranked[:args.top]], args.nm)
+    for i, ((name, module), n) in enumerate(ranked):
         if i >= args.top:
             break
+        name = shown.get(name, name)
         cum += n
         if idle and busy:
             # The idle row has no share of the running time by construction.

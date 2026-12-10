@@ -1,0 +1,101 @@
+@database Geiger.guide
+@author "The Geiger authors"
+@$VER: Geiger.guide 1.0 (10.12.2026)
+@wordwrap
+
+@node Main "Geiger"
+
+@{b}Geiger@{ub}, a sampling profiler for AmigaOS on 68k
+
+Geiger runs a program and samples the program counter a thousand times a second. The program needs no recompiling and no cooperation. Afterwards Geiger tells you which functions, libraries and devices took the time.
+
+   @{" Running a program  " link Run}
+   @{" Options            " link Options}
+   @{" Call stacks        " link Stacks}
+   @{" The report         " link Report}
+   @{" Checking Geiger    " link Proving}
+   @{" Limits             " link Limits}
+
+Geiger needs Kickstart 2.0 or later and one free audio channel. It runs on every CPU from the 68000 to the 68060, and on PiStorm (Emu68).
+@endnode
+
+@node Run "Running a program"
+
+Put Geiger in front of the command, with its arguments, as you would type it in the Shell:
+
+   Geiger MyProgram somefile.dat
+
+Geiger loads the program, runs it in a process of its own, and samples until it ends. Then it prints the time by module (the program, exec.library, timer.device ...) and, when the program carries symbols, by function.
+
+   Geiger OUT=RAM:my.prof MyProgram somefile.dat
+
+also writes the profile to a file, for the @{"report" link Report} on your development machine.
+
+   Geiger ATTACH=MyProgram SECONDS=10
+
+profiles a program that is already running, found by its task name or by the command a Shell is running.
+
+   Geiger SYSTEM SECONDS=5
+
+profiles everything. Without SECONDS=, Ctrl-C stops.
+@endnode
+
+@node Options "Options"
+
+@{b}OUT=file@{ub}         write the profile, for geiger-report
+@{b}CALLS=n@{ub}          record up to n callers per sample, from the frame pointers
+@{b}CALLSCAN=n@{ub}       copy n longwords (up to 64) of the stack per sample
+@{b}ATTACH=name@{ub}      profile a running program instead
+@{b}SYSTEM@{ub}           profile the whole machine instead
+@{b}SECONDS=n@{ub}        with ATTACH or SYSTEM, stop after n seconds
+@{b}RATE=n@{ub}           samples per second; 1000, or 250 on a 68000
+@{b}SAMPLES=n@{ub}        buffer size; ten minutes at the rate by default
+@{b}STACK=n@{ub}          stack for the program; 32768 by default
+@{b}CHANNEL=n@{ub}        audio channel to sample with, 0 to 3
+@{b}FOLDED=file@{ub}      folded stacks, for flame-graph tools
+@{b}TOP=n@{ub}            lines in the tables; 20 by default
+@{b}QUIET@{ub}            print nothing
+@endnode
+
+@node Stacks "Call stacks"
+
+With call stacks the report can say not only where the time went, but who called it.
+
+@{b}CALLS=8@{ub} follows the frame-pointer chain. It needs code compiled with frame pointers (GCC: -fno-omit-frame-pointer) and stops at the first function without one. It never invents a caller.
+
+@{b}CALLSCAN=32@{ub} copies the top of the stack instead, and the report keeps the words that a call instruction returns to. It works on code built without frame pointers, but a scanned stack may not reach main(), and a stale return address can appear as an extra caller.
+
+Supervisor-mode samples (interrupt handlers, Exec) record no stack.
+@endnode
+
+@node Report "The report"
+
+Copy the profile to your development machine and run
+
+   geiger-report my.prof --exe MyProgram --html my.html
+
+then open my.html in a browser: a timeline of the run, a flame graph, each function's callers, callees and code, and a table of all functions.
+
+With the program's linker map and object files (--map, --objdir) static functions are named too, and with objects compiled with -g, source lines. geiger-report needs Python 3 and the toolchain's nm and objdump.
+@endnode
+
+@node Proving "Checking Geiger"
+
+A profiler that reads its interrupt frame wrongly still ranks functions convincingly. Check it on your machine:
+
+   Geiger OUT=RAM:spin.prof geigerspin RANGES=RAM:spin.ranges
+   Geiger CALLS=8 OUT=RAM:chain.prof geigerchain
+
+and give both to geiger-report as the README says. Both must end in PASS.
+@endnode
+
+@node Limits "Limits"
+
+Time inside Disable(), and in level 5 and 6 interrupts, is not sampled; the report says how much of the run that was.
+
+Geiger needs one audio channel. A program that wants all four cannot be profiled; one that takes Geiger's channel back is detected and reported.
+
+Kickstart has no symbols for its private routines. A sample far from any entry point is named after the entry before it, as "(after X)".
+
+On PiStorm (Emu68) interrupts arrive only between translated blocks, so samples gather on the first instruction of each block.
+@endnode
