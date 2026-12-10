@@ -12,7 +12,9 @@ NM=${NM:-m68k-amigaos-nm}
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 cd "$HERE/data/a3000"
-G="python3 $R --nm $NM --allow-stale"
+# --allow-unresolved: the maps name the toolchain's own start-up code and libnix
+# members by absolute paths on the machine they were linked on.
+G="python3 $R --nm $NM --allow-stale --allow-unresolved"
 fail=0
 check() {   # check <label> <command...>: the command must succeed
     label=$1; shift
