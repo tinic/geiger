@@ -1812,6 +1812,7 @@ kbd{font:11px Menlo,monospace;border:1px solid var(--rule);border-radius:3px;pad
  <p><b>Flame</b> puts the program's entry at the bottom and what it calls above; <b>Icicle</b> turns that upside down. <b>Inverted</b> puts every function at the bottom with its callers above: use it when stacks were scanned (CALLSCAN=), since those do not always reach main.</p>
  <p><b>Click</b> a function to inspect it: callers, callees and, for the program's own code, its instructions with the samples that landed on each. <b>Double-click</b> to zoom into it; the trail above the graph leads back. <b>Drag</b> across the timeline to look at part of the run; with a function selected, the timeline shows when it ran.</p>
  <p>Width is the share of samples; colour is the kind of code, not heat. A name such as <b>exec.library/(after InitStruct)</b> means a place in Kickstart that is not near any entry point; Kickstart carries no symbols for its private routines. The address of this view, with its selection, zoom and range, can be bookmarked or shared.</p>
+ <p><b>Instructions:</b> a sample records the address the CPU would have run next, so on a real 68k the cost shows on the instruction after the one that was running. On Emu68 (PiStorm) interrupts arrive only between translated blocks, so a function's samples gather on the first instruction of each block: read the block, the lines up to the next branch target, not the single highlighted instruction.</p>
  <p><kbd>/</kbd> search &nbsp; <kbd>Esc</kbd> reset &nbsp; <kbd>m</kbd> group by module &nbsp; <kbd>i</kbd> inverted &nbsp; <kbd>?</kbd> this help</p>
 </div>
 <div class="bar">
@@ -2133,7 +2134,11 @@ def function_code(prof, res, samples, exe, nm, mapfile=None, objdir=".",
         if sum(offs.values()) * 1000 < total:          # under 0.1%: not worth a view
             continue
         try:
-            text = subprocess.run([objdump, "-d", "--start-address=0x%x" % start,
+            # As a 68060, the superset: FPU instructions decoded as the 68000
+            # default leaves them (".short 0xf200"), and 68000 code reads
+            # the same either way.
+            text = subprocess.run([objdump, "-d", "-m", "m68k:68060",
+                                   "--start-address=0x%x" % start,
                                    "--stop-address=0x%x" % end, exe],
                                   capture_output=True, text=True, check=False).stdout
         except OSError:
@@ -2152,7 +2157,10 @@ def function_code(prof, res, samples, exe, nm, mapfile=None, objdir=".",
             lo = max(0, min(k - cap // 2, len(ins) - cap))
             ins = ins[lo:lo + cap]
             trunc = True
-        out[name] = {"ins": [["%x" % o, t, n, src_line(o) if contribs else ""]
+        def short(where):
+            # file:line, with the build tree's prefix left out of the view
+            return os.path.basename(where) if where else ""
+        out[name] = {"ins": [["%x" % o, t, n, short(src_line(o)) if contribs else ""]
                              for o, t, n in ins], "trunc": trunc}
     return out
 
