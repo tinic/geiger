@@ -1192,6 +1192,12 @@ const struct ProfMark *prof_mark_table(ULONG *count)
     return(prof_marks);
 }
 
+const struct ProfTask *prof_task_table(ULONG *count)
+{
+    *count = prof_ntasks;
+    return(prof_tasks);
+}
+
 const struct ProfRange *prof_range_table(ULONG *count)
 {
     if (count != NULL) { *count = prof_nranges; }
@@ -1516,7 +1522,14 @@ BOOL             claimed = FALSE;
      */
     avail = AvailMem(MEMF_ANY);
     cap   = (avail / 3UL) / (ULONG)sizeof(struct ProfSample);
-    if (max_samples == 0UL || max_samples > cap)
+    /* With no SAMPLES= the default is ten minutes at the rate, which is
+       9.6 MB at 1000 Hz: enough for nearly any run, and not a third of a
+       2 GB PiStorm's memory taken because it happened to be free. */
+    if (max_samples == 0UL)
+    {
+        max_samples = rate_hz * PROF_DEFAULT_SECONDS;
+    }
+    if (max_samples > cap)
     {
         max_samples = cap;
     }

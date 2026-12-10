@@ -33,13 +33,15 @@ LDFLAGS += $(CPU) -noixemul -Wl,--gc-sections
 
 LIB_OBJ := $(B)/obj/sampler.o $(B)/obj/vector.o
 
-all: $(B)/Geiger $(B)/geigerspin $(B)/libgeiger.a
+all: $(B)/Geiger $(B)/geigerspin $(B)/geigerexit $(B)/libgeiger.a
 
-$(B)/obj/%.o: src/%.c src/sampler.h src/compat.h | $(B)/obj
+$(B)/obj/%.o: src/%.c src/sampler.h src/symbols.h src/compat.h | $(B)/obj
 	$(CC) $(CFLAGS) -c $< -o $@
 $(B)/obj/%.o: src/%.S | $(B)/obj
 	$(CC) $(ASFLAGS) -c $< -o $@
 $(B)/obj/geigerspin.o: test/geigerspin.c | $(B)/obj
+	$(CC) $(CFLAGS) -c $< -o $@
+$(B)/obj/geigerexit.o: test/geigerexit.c | $(B)/obj
 	$(CC) $(CFLAGS) -c $< -o $@
 $(B)/obj/geigerspin_s.o: test/geigerspin.S | $(B)/obj
 	$(CC) $(ASFLAGS) -c $< -o $@
@@ -49,9 +51,11 @@ $(B)/libgeiger.a: $(LIB_OBJ)
 
 # Each program keeps its symbols and its linker map: geiger-report needs both,
 # and geigerspin is the program the self-test resolves.
-$(B)/Geiger: $(B)/obj/geiger.o $(B)/libgeiger.a
-	$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $< -L$(B) -lgeiger
+$(B)/Geiger: $(B)/obj/geiger.o $(B)/obj/symbols.o $(B)/libgeiger.a
+	$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $(B)/obj/geiger.o $(B)/obj/symbols.o -L$(B) -lgeiger
 $(B)/geigerspin: $(B)/obj/geigerspin.o $(B)/obj/geigerspin_s.o
+	$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+$(B)/geigerexit: $(B)/obj/geigerexit.o
 	$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
 
 $(B)/obj:

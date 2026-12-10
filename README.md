@@ -3,6 +3,13 @@ Geiger, a sampling profiler for AmigaOS/m68k
 
     Geiger [RATE=n] [SAMPLES=n] [CHANNEL=n] [STACK=n] [OUT=file]
            [FOLDED=file] [TOP=n] [QUIET] <program> [arguments]
+    Geiger ATTACH=<task or command> [SECONDS=n] [options]
+    Geiger SYSTEM [SECONDS=n] [options]
+
+The report on the Amiga names functions inside the program from its own
+symbol hunks (the nearest global symbol; geiger-report on the host also names
+static functions).  ATTACH and SYSTEM add a table by task and stop at Ctrl-C,
+after SECONDS, or when the attached task ends.
 
 Build it with any m68k-amigaos toolchain that has libnix and the NDK headers,
 for example the AmigaPorts one:

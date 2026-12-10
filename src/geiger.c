@@ -4,24 +4,26 @@
  *      Geiger [RATE=n] [SAMPLES=n] [CHANNEL=n] [STACK=n] [OUT=file]
  *              [FOLDED=file] [TOP=n] [QUIET] <program> [arguments]
  *
- * RunCommand(), NOT SystemTagList(): the host cannot reconstruct where each
- * hunk was loaded, and SystemTagList() never shows a caller the seglist it
- * used.  RunCommand() takes the seglist we loaded ourselves.
+ *      Geiger ATTACH=<task> [SECONDS=n] ...     a program already running
+ *      Geiger SYSTEM [SECONDS=n] ...             everything, until Ctrl-C
  *
- * Two costs of that choice: a program that calls Exit() rather than returning
- * from main() unwinds past us and its profile is not written; and it runs in
- * THIS process, so a program reading cli_Module sees Geiger's, not its own.
+ * A program is loaded here, so its hunks are known before it runs, and is run
+ * with RunCommand() inside a child process of its own (see run_child()).  A
+ * program that calls Exit() then ends that process rather than Geiger, and
+ * the profile is still written.
  *
  * SPDX-License-Identifier: MIT
  */
 
 #include "sampler.h"
+#include "symbols.h"
 
 #include <exec/execbase.h>
 #include <exec/memory.h>
 #include <dos/dos.h>
 #include <dos/dosextens.h>
 #include <dos/rdargs.h>
+#include <dos/dostags.h>
 
 #include <proto/exec.h>
 #include <proto/dos.h>
@@ -34,10 +36,11 @@
 
 #define TEMPLATE \
     "RATE/K/N,SAMPLES/K/N,CHANNEL/K/N,STACK/K/N,OUT/K,FOLDED/K,TOP/K/N," \
-    "WATCH/K,WATCHMAX/K/N,QUIET/S,COMMAND/A/F"
+    "WATCH/K,WATCHMAX/K/N,ATTACH/K,SYSTEM/S,SECONDS/K/N,QUIET/S,COMMAND/F"
 
 enum { OPT_RATE, OPT_SAMPLES, OPT_CHANNEL, OPT_STACK, OPT_OUT, OPT_FOLDED,
-       OPT_TOP, OPT_WATCH, OPT_WATCHMAX, OPT_QUIET, OPT_COMMAND, OPT_COUNT };
+       OPT_TOP, OPT_WATCH, OPT_WATCHMAX, OPT_ATTACH, OPT_SYSTEM, OPT_SECONDS,
+       OPT_QUIET, OPT_COMMAND, OPT_COUNT };
 
 /*
  * WATCH=<library>/<hex offset>/<hex length>
@@ -257,11 +260,44 @@ const struct ProfRange  *best = NULL;
 }
 
 
+/* -------------------------------------------------------- naming a sample -- */
+
+/*
+ * The program's own symbols, read from its file after the run (symbols.c).
+ * TRUE once they matched the hunks that ran.
+ */
+static BOOL have_syms;
+
+/* A table by task too: for ATTACH= and SYSTEM, where which task is the
+   first question. */
+static BOOL show_tasks;
+
+/* "module" for anything outside the program; "program:function" inside it
+   when the symbols are loaded, else "program:hunk". */
+static const char *sample_name(const struct ProfRange *r, ULONG pc, char *buf,
+                               ULONG buflen)
+{
+const char *f;
+
+    if (r == NULL)
+    {
+        return("(unattributed)");
+    }
+    if (r->pr_Kind == PRK_TARGET && have_syms &&
+        (f = sym_find((ULONG)r->pr_Index, pc - r->pr_Lo)) != NULL)
+    {
+        (VOID)sniprintf(buf, (size_t)buflen, "%s", f);
+        return(buf);
+    }
+    return(r->pr_Name);
+}
+
+
 /* -------------------------------------------------------------- the report -- */
 
-#define MAX_BUCKETS 128
+#define MAX_BUCKETS 256
 
-static char  bname[MAX_BUCKETS][32];
+static char  bname[MAX_BUCKETS][72];
 static ULONG bcount[MAX_BUCKETS];
 static ULONG nbuckets;
 
@@ -311,7 +347,10 @@ LONG  shown;
         {
             super++;
         }
-        bump(r != NULL ? r->pr_Name : "(unattributed)", 1UL);
+        /* Exec's idle loop is a STOP #$2000, so an interrupt that arrives
+           while nothing is ready saves exactly SR $2000. */
+        bump(s[i].ps_SR == 0x2000U ? "(idle)"
+             : r != NULL ? r->pr_Name : "(unattributed)", 1UL);
     }
 
     say("");
@@ -336,6 +375,100 @@ LONG  shown;
     }
 
     say("--------------------------------------------------");
+
+    if (have_syms)
+    {
+    ULONG mine = 0UL;
+
+        nbuckets = 0UL;
+        for (i = 0UL; i < stored; i++)
+        {
+        const struct ProfRange *r = find_range(s[i].ps_PC);
+        char fbuf[40];
+
+            if (r != NULL && r->pr_Kind == PRK_TARGET)
+            {
+                bump(sample_name(r, s[i].ps_PC, fbuf, sizeof(fbuf)), 1UL);
+                mine++;
+            }
+        }
+        if (mine != 0UL)
+        {
+            say("");
+            say("%-32s %8s %7s", "function (nearest symbol)", "samples", "share");
+            say("--------------------------------------------------");
+            for (shown = 0L; shown < top; shown++)
+            {
+            ULONG best = 0UL, bi = 0UL;
+
+                for (i = 0UL; i < nbuckets; i++)
+                {
+                    if (bcount[i] > best) { best = bcount[i]; bi = i; }
+                }
+                if (best == 0UL)
+                {
+                    break;
+                }
+                say("%-32s %8ld %6ld%%", bname[bi], (long)best,
+                    (long)(best * 100UL / stored));
+                bcount[bi] = 0UL;
+            }
+            say("--------------------------------------------------");
+            say("a static function is counted under the global symbol before"
+                " it; geiger-report names it");
+        }
+    }
+
+    if (show_tasks)
+    {
+    const struct ProfTask *t;
+    ULONG                  nt, k;
+
+        t = prof_task_table(&nt);
+        nbuckets = 0UL;
+        for (i = 0UL; i < stored; i++)
+        {
+        const char *tn = "(unknown task)";
+
+            if (s[i].ps_SR == 0x2000U)
+            {
+                tn = "(idle)";
+            }
+            else
+            {
+                for (k = 0UL; k < nt; k++)
+                {
+                    if (t[k].pt_Task == s[i].ps_Task)
+                    {
+                        tn = t[k].pt_Name;
+                        break;
+                    }
+                }
+            }
+            bump(tn, 1UL);
+        }
+        say("");
+        say("%-32s %8s %7s", "task", "samples", "share");
+        say("--------------------------------------------------");
+        for (shown = 0L; shown < top; shown++)
+        {
+        ULONG best = 0UL, bi = 0UL;
+
+            for (i = 0UL; i < nbuckets; i++)
+            {
+                if (bcount[i] > best) { best = bcount[i]; bi = i; }
+            }
+            if (best == 0UL)
+            {
+                break;
+            }
+            say("%-32s %8ld %6ld%%", bname[bi], (long)best,
+                (long)(best * 100UL / stored));
+            bcount[bi] = 0UL;
+        }
+        say("--------------------------------------------------");
+    }
+
     say("%ld samples, %ld%% in task context, %ld%% in supervisor/interrupt",
         (long)stored, (long)((stored - super) * 100UL / stored),
         (long)(super * 100UL / stored));
@@ -445,11 +578,20 @@ const struct ProfSample *s = prof_buffer();
     for (i = 0UL; i < stored; i++)
     {
     const struct ProfRange *r = find_range(s[i].ps_PC);
-    char line[80];
+    char line[80], fbuf[40];
 
-        (VOID)sniprintf(line, sizeof(line), "%s;%s",
-                        (s[i].ps_SR & 0x2000U) != 0U ? "interrupt" : "task",
-                        r != NULL ? r->pr_Name : "(unattributed)");
+        if (r != NULL && r->pr_Kind == PRK_TARGET && have_syms)
+        {
+            (VOID)sniprintf(line, sizeof(line), "%s;%s;%s",
+                            (s[i].ps_SR & 0x2000U) != 0U ? "interrupt" : "task",
+                            r->pr_Name, sample_name(r, s[i].ps_PC, fbuf, sizeof(fbuf)));
+        }
+        else
+        {
+            (VOID)sniprintf(line, sizeof(line), "%s;%s",
+                            (s[i].ps_SR & 0x2000U) != 0U ? "interrupt" : "task",
+                            r != NULL ? r->pr_Name : "(unattributed)");
+        }
         bump(line, 1UL);
     }
 
@@ -485,16 +627,393 @@ va_list ap;
     prof_log("%s", line);
 }
 
+
+
+/* ------------------------------------------------------- the child process -- */
+
+/*
+ * RunCommand() in Geiger's own process had two faults.  Exit() unwound past
+ * Geiger, so nothing was written; and the program saw Geiger's cli_Module and
+ * PROGDIR:.  Here a child process with a CLI of its own runs child_entry(),
+ * which calls RunCommand() in turn: RunCommand() still sets up the arguments
+ * the way a Shell does, so ReadArgs() finds them, and whatever the program
+ * does to end itself ends the child.  NP_ExitCode tells Geiger either way.
+ */
+static BPTR          child_seg;
+static ULONG         child_stack;
+static const char   *child_args;
+static const char   *child_name;
+static struct Task  *child_parent;
+static BYTE          child_sig = -1;
+static volatile LONG child_rc;
+static volatile BOOL child_returned;
+
+/* NP_ExitCode: called in the child as it ends, with its return code in d0
+   (and NP_ExitData in d1), whether the program returned or called Exit(). */
+static VOID child_exit(LONG rc __asm("d0"), LONG data __asm("d1"))
+{
+struct Process *me = (struct Process *)FindTask(NULL);
+
+    (VOID)data;
+    if (!child_returned)
+    {
+        child_rc = rc;
+    }
+    /* The seglist is Geiger's to unload, not the CLI teardown's. */
+    if (me->pr_CLI != (BPTR)0)
+    {
+        ((struct CommandLineInterface *)BADDR(me->pr_CLI))->cli_Module = (BPTR)0;
+    }
+    Signal(child_parent, 1UL << child_sig);
+}
+
+static LONG child_entry(VOID)
+{
+struct Process              *me  = (struct Process *)FindTask(NULL);
+struct CommandLineInterface *cli = (me->pr_CLI != (BPTR)0)
+    ? (struct CommandLineInterface *)BADDR(me->pr_CLI) : NULL;
+LONG rc;
+
+    /* What the program sees as itself: its own module and name. */
+    if (cli != NULL)
+    {
+        cli->cli_Module = child_seg;
+    }
+    (VOID)SetProgramName((STRPTR)child_name);
+
+    rc = RunCommand(child_seg, child_stack, (STRPTR)child_args,
+                    (LONG)strlen(child_args));
+    child_rc       = rc;
+    child_returned = TRUE;
+    return(rc);
+}
+
+/* Start the child and wait for it to end.  Ctrl-C to Geiger is passed on to
+   the program, which is what the Shell would have done.  FALSE if the child
+   could not be started. */
+static BOOL run_child(BPTR seg, const char *path, const char *name,
+                      const char *args, ULONG stack, LONG *rc, BOOL *exited)
+{
+struct Process *me = (struct Process *)FindTask(NULL);
+struct Process *child;
+BPTR            dir, home = (BPTR)0, file;
+ULONG           sigs;
+BOOL            ended = FALSE;
+
+    child_sig = AllocSignal(-1);
+    if (child_sig < 0)
+    {
+        return(FALSE);
+    }
+    child_seg      = seg;
+    child_stack    = stack;
+    child_args     = args;
+    child_name     = name;
+    child_parent   = (struct Task *)me;
+    child_rc       = RETURN_FAIL;
+    child_returned = FALSE;
+
+    dir = DupLock(me->pr_CurrentDir);
+    /* PROGDIR: is the program's own directory, as it would be from the Shell. */
+    if ((file = Lock((STRPTR)path, ACCESS_READ)) != (BPTR)0)
+    {
+        home = ParentDir(file);
+        UnLock(file);
+    }
+
+    child = CreateNewProcTags(
+        NP_Entry,       (ULONG)child_entry,
+        NP_Name,        (ULONG)name,
+        NP_StackSize,   8192UL,
+        NP_Priority,    (ULONG)(LONG)me->pr_Task.tc_Node.ln_Pri,
+        NP_Cli,         TRUE,
+        NP_Input,       (ULONG)Input(),
+        NP_CloseInput,  FALSE,
+        NP_Output,      (ULONG)Output(),
+        NP_CloseOutput, FALSE,
+        NP_CurrentDir,  (ULONG)dir,
+        NP_HomeDir,     (ULONG)home,
+        NP_ConsoleTask, (ULONG)me->pr_ConsoleTask,
+        NP_WindowPtr,   (ULONG)me->pr_WindowPtr,
+        NP_ExitCode,    (ULONG)child_exit,
+        TAG_END);
+
+    if (child == NULL)
+    {
+        UnLock(dir);
+        if (home != (BPTR)0)
+        {
+            UnLock(home);
+        }
+        FreeSignal(child_sig);
+        return(FALSE);
+    }
+
+    while (!ended)
+    {
+        sigs = Wait((1UL << child_sig) | SIGBREAKF_CTRL_C);
+        if ((sigs & (1UL << child_sig)) != 0UL)
+        {
+            ended = TRUE;
+        }
+        else
+        {
+            /* Still running, because its exit has not signalled yet. */
+            Forbid();
+            if ((SetSignal(0UL, 0UL) & (1UL << child_sig)) == 0UL)
+            {
+                Signal((struct Task *)child, SIGBREAKF_CTRL_C);
+            }
+            Permit();
+        }
+    }
+
+    FreeSignal(child_sig);
+    child_sig = -1;
+    *rc     = child_rc;
+    *exited = (BOOL)!child_returned;
+    return(TRUE);
+}
+
+
+/* ------------------------------------------------- attaching and waiting -- */
+
+static BOOL task_alive(struct Task *t)
+{
+struct ExecBase *eb = (struct ExecBase *)SysBase;
+struct Node     *n;
+BOOL             alive = FALSE;
+
+    Forbid();
+    if (eb->ThisTask == t)
+    {
+        alive = TRUE;
+    }
+    for (n = eb->TaskReady.lh_Head; !alive && n->ln_Succ != NULL; n = n->ln_Succ)
+    {
+        alive = (BOOL)(n == (struct Node *)t);
+    }
+    for (n = eb->TaskWait.lh_Head; !alive && n->ln_Succ != NULL; n = n->ln_Succ)
+    {
+        alive = (BOOL)(n == (struct Node *)t);
+    }
+    Permit();
+    return(alive);
+}
+
+/* Until Ctrl-C, `seconds` (0: no limit) or the watched task ending. */
+static VOID wait_for(struct Task *watch, ULONG seconds)
+{
+ULONG tenths = 0UL;
+
+    for (;;)
+    {
+        if ((SetSignal(0UL, SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) != 0UL)
+        {
+            say("Geiger: stopped by Ctrl-C");
+            return;
+        }
+        if (seconds != 0UL && tenths >= seconds * 10UL)
+        {
+            return;
+        }
+        if (watch != NULL && !task_alive(watch))
+        {
+            say("Geiger: the task ended");
+            return;
+        }
+        Delay(5L);                      /* a tenth of a second */
+        tenths++;
+    }
+}
+
+/* ASCII case-insensitive, as AmigaDOS compares names. */
+static BOOL same_name(const char *a, const char *b)
+{
+    while (*a != '\0' && *b != '\0')
+    {
+    char x = *a++, y = *b++;
+
+        if (x >= 'a' && x <= 'z') { x = (char)(x - 32); }
+        if (y >= 'a' && y <= 'z') { y = (char)(y - 32); }
+        if (x != y) { return(FALSE); }
+    }
+    return((BOOL)(*a == *b));
+}
+
+/* A Shell process is named "Shell Process" or "Background CLI"; the program
+   it runs is in cli_CommandName.  Called under Forbid(). */
+static struct Task *find_by_command(const char *want)
+{
+struct ExecBase *eb = (struct ExecBase *)SysBase;
+struct List     *lists[2];
+struct Node     *n;
+int              l;
+
+    lists[0] = &eb->TaskReady;
+    lists[1] = &eb->TaskWait;
+    for (l = 0; l < 2; l++)
+    {
+        for (n = lists[l]->lh_Head; n->ln_Succ != NULL; n = n->ln_Succ)
+        {
+        struct Process *pr = (struct Process *)n;
+        UBYTE          *b;
+        char            cmd[108];
+
+            if (n->ln_Type != NT_PROCESS || pr->pr_CLI == (BPTR)0)
+            {
+                continue;
+            }
+            b = (UBYTE *)BADDR(((struct CommandLineInterface *)BADDR(pr->pr_CLI))->cli_CommandName);
+            if (b == NULL || b[0] == 0 || b[0] >= sizeof(cmd))
+            {
+                continue;
+            }
+            CopyMem(&b[1], cmd, (ULONG)b[0]);
+            cmd[b[0]] = '\0';
+            if (same_name((const char *)FilePart((STRPTR)cmd), want))
+            {
+                return((struct Task *)n);
+            }
+        }
+    }
+    return(NULL);
+}
+
+/*
+ * A running task's program: its seglist and, for the symbols, its file.  A
+ * Shell command has cli_Module and cli_CommandName; a program started from
+ * Workbench has its seglist in pr_SegList[3] and its name as the task name,
+ * in PROGDIR:.  The file is only a candidate: sym_load() refuses it unless its
+ * hunks are the ones that are loaded.
+ */
+static BOOL find_attached(const char *taskname, struct Task **task, BPTR *seg,
+                          char *path, ULONG pathlen)
+{
+struct Process *pr;
+char            cmd[128], dir[200];
+BPTR            home = (BPTR)0;
+
+    *seg     = (BPTR)0;
+    path[0]  = '\0';
+    cmd[0]   = '\0';
+
+    Forbid();
+    *task = FindTask((STRPTR)taskname);
+    if (*task == NULL)
+    {
+        *task = find_by_command(taskname);
+    }
+    if (*task != NULL && (*task)->tc_Node.ln_Type == NT_PROCESS)
+    {
+        pr = (struct Process *)*task;
+        if (pr->pr_CLI != (BPTR)0)
+        {
+        struct CommandLineInterface *cli =
+            (struct CommandLineInterface *)BADDR(pr->pr_CLI);
+        UBYTE *b = (UBYTE *)BADDR(cli->cli_CommandName);
+
+            *seg = cli->cli_Module;
+            if (b != NULL && b[0] != 0)
+            {
+                CopyMem(&b[1], cmd, (ULONG)(b[0] < sizeof(cmd) - 1 ? b[0] : sizeof(cmd) - 1));
+                cmd[b[0] < sizeof(cmd) - 1 ? b[0] : sizeof(cmd) - 1] = '\0';
+            }
+        }
+        if (*seg == (BPTR)0 && pr->pr_SegList != (BPTR)0)
+        {
+        BPTR *a = (BPTR *)BADDR(pr->pr_SegList);
+
+            if ((ULONG)a[0] >= 3UL)
+            {
+                *seg = a[3];
+            }
+        }
+        if (cmd[0] == '\0')
+        {
+            (VOID)sniprintf(cmd, sizeof(cmd), "%s", taskname);
+        }
+        home = DupLock(pr->pr_HomeDir);
+    }
+    Permit();
+
+    if (*task == NULL)
+    {
+        if (home != (BPTR)0)
+        {
+            UnLock(home);
+        }
+        return(FALSE);
+    }
+
+    if (strchr(cmd, ':') != NULL)
+    {
+        (VOID)sniprintf(path, (size_t)pathlen, "%s", cmd);
+    }
+    else if (home != (BPTR)0 && NameFromLock(home, (STRPTR)dir, (LONG)sizeof(dir)))
+    {
+        (VOID)AddPart((STRPTR)dir, FilePart((STRPTR)cmd), (ULONG)sizeof(dir));
+        (VOID)sniprintf(path, (size_t)pathlen, "%s", dir);
+    }
+    if (home != (BPTR)0)
+    {
+        UnLock(home);
+    }
+    return(TRUE);
+}
+
+/* The program's symbols, checked against the hunks that ran. */
+static VOID load_symbols(const char *path)
+{
+const struct ProfRange *r;
+ULONG                   n, i, sizes[256], nh = 0UL;
+
+    if (path == NULL || path[0] == '\0')
+    {
+        return;
+    }
+    r = prof_range_table(&n);
+    for (i = 0UL; i < n; i++)
+    {
+        if (r[i].pr_Kind == PRK_TARGET && r[i].pr_Index < 256U)
+        {
+            sizes[r[i].pr_Index] = r[i].pr_Hi - r[i].pr_Lo;
+            if ((ULONG)r[i].pr_Index + 1UL > nh)
+            {
+                nh = (ULONG)r[i].pr_Index + 1UL;
+            }
+        }
+    }
+    if (nh == 0UL)
+    {
+        return;
+    }
+    have_syms = sym_load(path, sizes, nh);
+    if (have_syms)
+    {
+        say("Geiger: %ld symbols from %s", (long)sym_count(), path);
+    }
+    else
+    {
+        say("Geiger: no function names (%s)", sym_error());
+    }
+}
+
+
+/* ------------------------------------------------------------------ main -- */
+
 int main(void)
 {
 struct ExecBase *eb = (struct ExecBase *)SysBase;
 struct RDArgs   *rd;
 LONG             opt[OPT_COUNT];
 BPTR             seg = (BPTR)0;
+struct Task     *watch = NULL;
 char             name[64], found[300], args[256];
 const char      *cmdline, *p;
-ULONG            rate, samples, channel, stack;
+ULONG            rate, samples, channel, stack, seconds;
 LONG             rc = RETURN_FAIL, top;
+BOOL             exited = FALSE, system;
 int              i;
 
     memset(opt, 0, sizeof(opt));
@@ -511,61 +1030,97 @@ int              i;
     top     = opt[OPT_TOP]     ? *(LONG *)opt[OPT_TOP]     : DEFAULT_TOP;
     stack   = opt[OPT_STACK]   ? (ULONG)*(LONG *)opt[OPT_STACK]   : DEFAULT_STACK;
     samples = opt[OPT_SAMPLES] ? (ULONG)*(LONG *)opt[OPT_SAMPLES] : 0UL;
+    seconds = opt[OPT_SECONDS] ? (ULONG)*(LONG *)opt[OPT_SECONDS] : 0UL;
     channel = opt[OPT_CHANNEL] ? (ULONG)*(LONG *)opt[OPT_CHANNEL] : PROF_ANY_CHANNEL;
     rate    = opt[OPT_RATE]    ? (ULONG)*(LONG *)opt[OPT_RATE]
             : (((eb->AttnFlags & AFF_68010) != 0) ? RATE_68010UP : RATE_68000);
+    system  = (BOOL)(opt[OPT_SYSTEM] != 0L);
+    show_tasks = (BOOL)(opt[OPT_COMMAND] == 0L);
 
-    /* COMMAND/A/F is the rest of the line: the program, then its arguments
-       verbatim.  Splitting on the first space is all that is needed, the
-       program under test parses the rest itself, exactly as the Shell would
-       have handed it over. */
-    cmdline = (const char *)opt[OPT_COMMAND];
-    while (*cmdline == ' ' || *cmdline == '\t')
-    {
-        cmdline++;
-    }
-    for (p = cmdline, i = 0; *p != '\0' && *p != ' ' && *p != '\t' &&
-                             i < (int)sizeof(name) - 1; p++, i++)
-    {
-        name[i] = *p;
-    }
-    name[i] = '\0';
+    name[0]  = '\0';
+    found[0] = '\0';
 
-    while (*p == ' ' || *p == '\t')
+    if (((opt[OPT_COMMAND] != 0L) + (opt[OPT_ATTACH] != 0L) + system) != 1)
     {
-        p++;
-    }
-    /* RunCommand() wants the argument string newline-terminated, the way a
-       Shell hands one over; a command that reads with ReadArgs() needs it. */
-    (VOID)sniprintf(args, sizeof(args), "%s\n", p);
-
-    if (name[0] == '\0')
-    {
-        say("Geiger: nothing to run");
+        say("Geiger: give a program to run, ATTACH=<task> or SYSTEM");
         FreeArgs(rd);
         return(RETURN_ERROR);
     }
 
-    seg = load_command(name, found, sizeof(found));
-    if (seg == (BPTR)0)
+    if (opt[OPT_COMMAND] != 0L)
     {
-        PrintFault(IoErr(), (STRPTR)name);
-        FreeArgs(rd);
-        return(RETURN_ERROR);
+        /* COMMAND/F is the rest of the line: the program, then its arguments
+           verbatim, for the program to parse exactly as from the Shell. */
+        cmdline = (const char *)opt[OPT_COMMAND];
+        while (*cmdline == ' ' || *cmdline == '\t')
+        {
+            cmdline++;
+        }
+        for (p = cmdline, i = 0; *p != '\0' && *p != ' ' && *p != '\t' &&
+                                 i < (int)sizeof(name) - 1; p++, i++)
+        {
+            name[i] = *p;
+        }
+        name[i] = '\0';
+        while (*p == ' ' || *p == '\t')
+        {
+            p++;
+        }
+        /* RunCommand() wants the arguments newline-terminated, the way a
+           Shell hands them over; a command that reads with ReadArgs() needs
+           it. */
+        (VOID)sniprintf(args, sizeof(args), "%s\n", p);
+
+        if (name[0] == '\0')
+        {
+            say("Geiger: nothing to run");
+            FreeArgs(rd);
+            return(RETURN_ERROR);
+        }
+
+        seg = load_command(name, found, sizeof(found));
+        if (seg == (BPTR)0)
+        {
+            PrintFault(IoErr(), (STRPTR)name);
+            FreeArgs(rd);
+            return(RETURN_ERROR);
+        }
+        say("Geiger: %s", found);
+        /* Before prof_start(), so the hunk table describes the program and is
+           in the profile before a single instruction of it has run. */
+        prof_set_target(seg, (const char *)FilePart((STRPTR)found));
+    }
+    else if (opt[OPT_ATTACH] != 0L)
+    {
+    BPTR aseg;
+
+        if (!find_attached((const char *)opt[OPT_ATTACH], &watch, &aseg,
+                           found, sizeof(found)))
+        {
+            say("Geiger: no task called \"%s\"", (const char *)opt[OPT_ATTACH]);
+            FreeArgs(rd);
+            return(RETURN_ERROR);
+        }
+        (VOID)sniprintf(name, sizeof(name), "%s", (const char *)opt[OPT_ATTACH]);
+        if (aseg != (BPTR)0)
+        {
+            prof_set_target(aseg, name);
+            say("Geiger: attached to %s%s%s", name, found[0] ? ", " : "", found);
+        }
+        else
+        {
+            say("Geiger: %s has no program of its own (a device or library"
+                " task); sampling everything, its samples are marked", name);
+        }
     }
 
-    say("Geiger: %s", found);
-
-    /* Before prof_start(), so the hunk table describes the program and is in
-       the profile before a single instruction of it has run. */
-    prof_set_target(seg, (const char *)FilePart((STRPTR)found));
     {
     struct Process              *me  = (struct Process *)FindTask(NULL);
     struct CommandLineInterface *cli = (me != NULL && me->pr_CLI != (BPTR)0)
         ? (struct CommandLineInterface *)BADDR(me->pr_CLI) : NULL;
 
-        /* Our own hunks, so Geiger's overhead is named as Geiger's rather
-           than blamed on the program under test. */
+        /* Geiger's own hunks, so its overhead is named as Geiger's rather
+           than blamed on what is being measured. */
         if (cli != NULL)
         {
             prof_note_profiler_seglist(cli->cli_Module);
@@ -580,17 +1135,12 @@ int              i;
             ? (ULONG)(*(LONG *)opt[OPT_WATCHMAX]) : 1024UL;
 
         if (!parse_watch((const char *)opt[OPT_WATCH], wlib, (ULONG)sizeof(wlib),
-                         &woff, &wlen))
+                         &woff, &wlen) ||
+            !prof_watch(wlib, woff, wlen, wmax))
         {
-            say("Geiger: WATCH wants <library>/<hexoffset>/<hexlength>");
-            UnLoadSeg(seg);
-            FreeArgs(rd);
-            return(RETURN_FAIL);
-        }
-        if (!prof_watch(wlib, woff, wlen, wmax))
-        {
-            say("Geiger: cannot watch: %s", prof_error());
-            UnLoadSeg(seg);
+            say("Geiger: WATCH wants <library>/<hexoffset>/<hexlength>%s%s",
+                prof_error()[0] ? ": " : "", prof_error());
+            if (seg != (BPTR)0) { UnLoadSeg(seg); }
             FreeArgs(rd);
             return(RETURN_FAIL);
         }
@@ -605,7 +1155,7 @@ int              i;
         {
             say("Geiger: %s", prof_conflict());
         }
-        UnLoadSeg(seg);
+        if (seg != (BPTR)0) { UnLoadSeg(seg); }
         FreeArgs(rd);
         return(RETURN_FAIL);
     }
@@ -621,14 +1171,37 @@ int              i;
         (long)(prof_capacity() * sizeof(struct ProfSample) / 1024UL));
 
     prof_mark("run");
-    rc = RunCommand(seg, stack, (STRPTR)args, (LONG)strlen(args));
+    if (seg != (BPTR)0)
+    {
+        if (!run_child(seg, found, (const char *)FilePart((STRPTR)found), args,
+                       stack, &rc, &exited))
+        {
+            say("Geiger: could not start a process for %s", name);
+            rc = RETURN_FAIL;
+        }
+    }
+    else
+    {
+        if (seconds == 0UL)
+        {
+            say("Geiger: sampling until %sCtrl-C", watch != NULL ? "the task ends or " : "");
+        }
+        wait_for(watch, seconds);
+        rc = RETURN_OK;
+    }
     prof_mark("end");
-
     prof_stop();
-    UnLoadSeg(seg);
 
-    say("Geiger: %s returned %ld", name, (long)rc);
+    if (seg != (BPTR)0)
+    {
+        UnLoadSeg(seg);
+        /* Exit() inside RunCommand() comes back as a return, so the two are
+           one case: the code is what matters. */
+        say("Geiger: %s ended with %ld", name, (long)rc);
+        (VOID)exited;
+    }
 
+    load_symbols(found);
     report(top);
 
     if (opt[OPT_OUT] != 0L)
@@ -663,7 +1236,8 @@ int              i;
         }
     }
 
+    sym_free();
     prof_free();
     FreeArgs(rd);
-    return(rc);
+    return(seg != (BPTR)0 ? rc : RETURN_OK);
 }

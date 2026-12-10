@@ -250,12 +250,15 @@ struct ProfWindow
  * `channel` is 0..3 to demand one audio channel, or PROF_ANY_CHANNEL to take
  * the first free one.  FALSE on failure, with prof_error() saying why.
  *
- * max_samples is a ceiling, not a promise: prof_start() will not take more
- * than a third of free memory, because a profiler that makes the machine it
+ * max_samples is a ceiling, not a promise (0 means PROF_DEFAULT_SECONDS at the
+ * rate): prof_start() will not take more than a third of free memory, because a profiler that makes the machine it
  * is measuring swap or fail an allocation is measuring itself.  Ask
  * prof_capacity() for what it actually got.
  */
 #define PROF_ANY_CHANNEL 0xFFFFFFFFUL
+
+/* The sample buffer with no SAMPLES=: this many seconds at the rate. */
+#define PROF_DEFAULT_SECONDS 600UL
 
 BOOL        prof_start(ULONG max_samples, ULONG rate_hz, ULONG channel);
 
@@ -315,6 +318,8 @@ ULONG prof_watch_base(VOID);
 ULONG prof_call_refused_count(VOID);
 const struct ProfMark   *prof_mark_table(ULONG *count);
 const struct ProfRange  *prof_range_table(ULONG *count);
+/* Every task seen, with its name: ps_Task in a sample is one of these. */
+const struct ProfTask   *prof_task_table(ULONG *count);
 
 /* Samples whose frame was not format $0.  Must be zero on a 68010 and up;
    always zero on a 68000, where there is no format word to read. */
