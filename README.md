@@ -12,7 +12,7 @@ The name comes from how it keeps time. One audio channel plays two bytes of sile
 
 ## What it does
 
-- **Profiles any program,** whatever compiled it, without recompiling. Function names come from the program's symbol hunks and, for GCC builds, from a linker map. A stripped program still gets its functions, found from its own call instructions and named `sub_<offset>`. Tested with GCC builds and with stripped system and third-party programs (`lha`, `List`).
+- **Profiles any program,** whatever compiled it, without recompiling. Function names come from the program's symbol hunks and, for GCC builds, from a linker map. A stripped program still gets its functions, found from its own call instructions and named `sub_<offset>`. Tested with GCC and vbcc builds, and with stripped system and third-party programs (`lha`, `List`).
 - **Sees the whole machine.** It sees time in Kickstart, in libraries and devices, in interrupt handlers and in other tasks, not only in the program. Library functions are named from built-in jump tables for 85 libraries, devices and resources: the whole NDK, plus CyberGraphX, MUI, AHI, ReqTools, XPK and Warp3D (`exec.library/AllocMem`, `timer.device/ReadEClock`, `muimaster.library/MUI_NewObjectA`).
 - **Call stacks:**
   - `CALLS=` follows the frame-pointer chain;
@@ -143,7 +143,7 @@ Both must end in `PASS`. `geigerspin` sizes itself to the machine. Both pass on:
 | A1200 with PiStorm32 | Emu68 |
 | A3000 with a TF4060 | 68060, 50 MHz |
 
-`make check` runs the report's side of both, and more, against profiles recorded on the A3000; no Amiga needed.
+`make check` runs the report's side of both, and more, against profiles recorded on the A3000 and in the A1200 emulator; no Amiga needed. It covers a vbcc build with and without symbols, broken and truncated profiles, the JSON and agent options, and, when Node and Chrome are present, the interactive page in a headless browser.
 
 ## Limits
 
