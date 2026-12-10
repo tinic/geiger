@@ -21,9 +21,16 @@
 #include <proto/exec.h>
 #include <proto/dos.h>
 
+/* GCC must not inline the chain away; vbcc does not inline at -O1. */
+#ifdef __GNUC__
+#define NOINLINE __attribute__((noinline))
+#else
+#define NOINLINE
+#endif
+
 volatile ULONG chain_sink;
 
-__attribute__((noinline)) void chain_leaf(ULONG n)
+NOINLINE void chain_leaf(ULONG n)
 {
 ULONG i;
 
@@ -33,19 +40,19 @@ ULONG i;
     }
 }
 
-__attribute__((noinline)) void chain_mid(ULONG n)
+NOINLINE void chain_mid(ULONG n)
 {
     chain_leaf(n);
     chain_sink++;       /* not a tail call: the frame must stay */
 }
 
-__attribute__((noinline)) void chain_outer_a(ULONG n)
+NOINLINE void chain_outer_a(ULONG n)
 {
     chain_mid(n);
     chain_sink++;
 }
 
-__attribute__((noinline)) void chain_outer_b(ULONG n)
+NOINLINE void chain_outer_b(ULONG n)
 {
     chain_leaf(n);
     chain_sink++;

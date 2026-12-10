@@ -199,6 +199,20 @@ finally:
     os.unlink(fh.name)
 PY
 
+# vbcc: another compiler, another hunk layout, BSR.S calls, $3F7 relocations.
+V=../a1200-emu-vbcc
+check "vbcc -g: names from the symbol hunk, scanned stacks on the right chains" \
+    $G $V/geigerchain-vbccg.prof --exe $V/geigerchain-vbccg $CHAINS
+$G $V/geigerchain-vbcc.prof --exe $V/geigerchain-vbcc --json "$OUT/vbcc.json" > /dev/null 2>&1 || true
+check "vbcc stripped: functions found at the real entries, callers included" python3 - "$OUT/vbcc.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+# The -g build's symbols: chain_leaf $3d4, chain_mid $410, chain_outer_b $430.
+assert d["functions"][0]["name"] == "sub_3d4", d["functions"][0]
+callers = {c["name"] for c in d["callgraph"]["sub_3d4"]["callers"]}
+assert callers == {"sub_410", "sub_430"}, callers
+PY
+
 # The same checks must reject what is wrong.
 python3 -c "
 for l in open('spin.ranges'):

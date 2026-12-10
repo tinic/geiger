@@ -464,7 +464,10 @@ def parse_hunks(path):
                 target = struct.unpack_from(">H", blob, off)[0]
                 for k in range(cnt):
                     at = struct.unpack_from(">H", blob, off + 2 + 2 * k)[0]
-                    if cur is not None and kind == 0x3FC:
+                    # $3F7 is DREL32 in an object file, but a load file
+                    # means RELOC32SHORT by it (vlink -Rshort writes it), and
+                    # OS 2.0+ LoadSeg() reads it so.
+                    if cur is not None and kind in (0x3FC, 0x3F7):
                         cur["relocs"][at] = target
                 off += 2 + cnt * 2
             if (off - start) & 2:
@@ -506,13 +509,34 @@ def call_targets(code, relocs, hunk):
     """Offsets in this code hunk that some instruction calls: BSR.W, BSR.L,
     JSR d16(PC), and JSR abs.l whose operand the hunk's relocations say
     points into this hunk.  Every call target is a function entry, so in a
-    stripped program they mark where functions begin.  BSR.B is left out:
-    "a" is $61, and strings would make up targets."""
+    stripped program they mark where functions begin.
+
+    BSR.B counts only when its target follows an RTS, or the NOP that pads
+    one to a longword: "a" is $61, so text in a code hunk reads as BSR.B,
+    but rarely lands just after an RTS.  vbcc calls its neighbours with
+    BSR.S, and its functions start exactly there."""
     out = set()
     n = len(code)
-    for i in range(0, n - 3, 2):
+
+    def after_return(t):
+        if t == 0:
+            return True
+        prev = (code[t - 2] << 8) | code[t - 1] if t >= 2 else 0
+        if prev == 0x4E71 and t >= 4:                      # NOP padding
+            prev = (code[t - 4] << 8) | code[t - 3]
+        return prev in (0x4E75, 0x4E73, 0x4E77)             # RTS, RTE, RTR
+
+    for i in range(0, n - 1, 2):
         w = (code[i] << 8) | code[i + 1]
         t = None
+        if (w >> 8) == 0x61 and (w & 0xFF) not in (0x00, 0xFF):   # BSR.B
+            d = w & 0xFF
+            tb = i + 2 + (d - 256 if d & 0x80 else d)
+            if 0 <= tb < n and not tb & 1 and after_return(tb):
+                out.add(tb)
+            continue
+        if i + 4 > n:
+            continue
         if w == 0x6100 or w == 0x4EBA:                      # BSR.W, JSR d16(PC)
             d = struct.unpack_from(">h", code, i + 2)[0]
             t = i + 2 + d
@@ -1495,7 +1519,10 @@ def gap_report(prof, times, res):
     # the only way these two can disagree, so when they do, say so rather than
     # quietly under-reporting.
     seen_frames = (times[-1] - times[0]) // prof.frame_cck() if prof.framecck else 0
-    lost_frames = max(0, prof.frames - seen_frames - 2)
+    # A full buffer stops the samples, not the vertical blank: the frames
+    # after the last sample were never missed, so they are not counted.
+    lost_frames = (0 if prof.flags & OVERFLOW
+                   else max(0, prof.frames - seen_frames - 2))
     extra_frames = max(0, seen_frames - prof.frames - 2)
 
     return {
@@ -3132,9 +3159,13 @@ def report_function(prof, res, samples, model, want, args):
                          args.objdir, source=True, only=raw)
     entry = code.get(raw)
     if not entry:
-        if row["kind"] == "program":
+        if row["kind"] == "program" and not args.exe:
             print("  code       not available: pass --exe (and --map/--objdir")
             print("             with -g objects for source lines)")
+        elif row["kind"] == "program" and ".text" not in res.sections:
+            print("  code       not shown: the code view reads GCC's hunk layout "
+                  "(.text);")
+            print("             this executable's is %s" % ", ".join(res.sections))
         else:
             print("  code       only the program's own code is disassembled")
         return out, 0
@@ -3259,9 +3290,12 @@ def next_steps(args, model, prof):
                     "the hottest function in depth"))
     if args.mapfile and not args.lines:
         out.append((base + ["--lines"], "the hottest source lines (-g objects)"))
-    if not args.mapfile and args.exe:
-        out.append((None, "link with -Wl,-Map=X.map and pass --map X.map --objdir "
-                          "<build dir>: static functions get names"))
+    if res_guessed(model):
+        out.append((None, "the program is stripped: link it with its symbols "
+                          "(GCC: without -s; vbcc: vc -g) for real names"))
+    elif not args.mapfile and args.exe:
+        out.append((None, "GCC: link with -Wl,-Map=X.map and pass --map X.map "
+                          "--objdir <build dir>: static functions get names"))
     if model["run"]["stacks"] == "none":
         out.append((None, "re-run Geiger with CALLSCAN=32 (or CALLS=8 with frame "
                           "pointers) for callers and total time"))
@@ -3277,6 +3311,10 @@ def next_steps(args, model, prof):
     if not args.json:
         out.append((base + ["--json", "-"], "all of this as JSON"))
     return out, len(base)
+
+
+def res_guessed(model):
+    return any(r["module"].endswith("(no symbols)") for r in model["functions"])
 
 
 def print_next(steps, base_len):
