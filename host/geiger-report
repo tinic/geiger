@@ -2571,7 +2571,7 @@ def write_html(path, prof, res, samples, times, title, subtitle,
     step = 1
     if len(per) > 300000:               # keep the page light in a browser
         step = (len(per) + 299999) // 300000
-        note = "every %dth sample shown" % step
+        note = "one sample in %d shown" % step
     fid, frames, sid, stacks, samp, tms = {}, [], {}, [], [], []
     for i in range(0, len(per), step):
         st = []

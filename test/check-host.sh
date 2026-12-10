@@ -44,6 +44,16 @@ assert {"chain_leaf", "chain_mid", "chain_outer_a", "chain_outer_b", "main"} <= 
 assert data["stacked"] and len(data["samp"]) == len(data["time"]) > 1000
 assert "chain_leaf" in data["code"] and any(r[2] for r in data["code"]["chain_leaf"]["ins"])
 PY
+# The page in a real browser: clicks, keys, search, the timeline, the address.
+CHROME=${CHROME:-$(command -v chromium || command -v chromium-browser || command -v google-chrome || command -v google-chrome-stable || true)}
+[ -z "$CHROME" ] && [ -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ] && \
+    CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+if [ -n "$CHROME" ] && command -v node > /dev/null; then
+    check "the page works in a browser (headless Chrome)" \
+        node "$HERE/viewer-test.mjs" "$CHROME" "$OUT/p.html" chain_leaf
+else
+    echo "skip the page works in a browser (no node, or no Chrome; CHROME=path)"
+fi
 check "the SVG, folded stacks and trace are well formed" python3 - "$OUT" <<'PY'
 import json, sys
 d = sys.argv[1]
