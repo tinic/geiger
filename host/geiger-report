@@ -135,8 +135,9 @@ class Geiger:
             hdr_size += HDR4.size
 
         if self.magic != PROF_MAGIC:
-            die("%s: bad magic $%08x, tests/perf/prof writes a different, "
-                "older format ('APRF'); use tools/prof-report.py for those"
+            die("%s: bad magic $%08x; this reads Geiger profiles ('APR2', "
+                "version 2 and later).  'APRF' is the version-1 format of "
+                "AmiNetXDuo's old tests/perf/prof sampler, which Geiger replaced"
                 % (path, self.magic))
 
         off = hdr_size

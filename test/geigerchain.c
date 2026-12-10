@@ -57,14 +57,34 @@ LONG           opt[1] = { 0 };
 struct RDArgs *rd = ReadArgs((STRPTR)"N/K/N", opt, NULL);
 ULONG          n = 200000UL, rounds;
 
-    if (rd != NULL)
+    if (rd == NULL)
     {
-        if (opt[0] != 0L) { n = (ULONG)*(LONG *)opt[0]; }
-        FreeArgs(rd);
+        PrintFault(IoErr(), (STRPTR)"geigerchain");
+        return(RETURN_ERROR);
     }
+    if (opt[0] != 0L)
+    {
+    LONG given = *(LONG *)opt[0];
+
+        /* A negative N would wrap to four billion turns of a loop nothing
+           could stop; past fifty million the run is minutes on a 68000. */
+        if (given < 1L || given > 50000000L)
+        {
+            Printf((STRPTR)"geigerchain: N must be 1 to 50000000\n");
+            FreeArgs(rd);
+            return(RETURN_ERROR);
+        }
+        n = (ULONG)given;
+    }
+    FreeArgs(rd);
     /* Interleaved, so a slow start or a busy moment lands on both chains. */
     for (rounds = 0UL; rounds < 20UL; rounds++)
     {
+        if ((SetSignal(0UL, SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) != 0UL)
+        {
+            PrintFault(ERROR_BREAK, (STRPTR)"geigerchain");
+            return(RETURN_WARN);
+        }
         chain_outer_a(n);
         chain_outer_b(n);
     }
