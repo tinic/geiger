@@ -2,7 +2,16 @@
 """Generate host/lvo-names.txt: library, jump-table offset and function name,
 for every library, device, resource and class an NDK describes.
 
-    host/make-lvo-names <ndk>/lib/sfd <ndk-include>/lvo > host/lvo-names.txt
+    host/make-lvo-names <ndk>/lib/sfd <ndk-include>/lvo [name=file.fd ...] \
+        > host/lvo-names.txt
+
+Libraries outside the NDK come from their developer kits' FD files, which
+carry no library name, so each is given as name=path:
+cybergraphics.library=CGraphX-DevKit/CGraphX/FD/cybergraphics_lib.fd,
+muimaster.library=mui38dev/MUI/Developer/FD/muimaster_lib.fd, and so on for
+ahi.device (ahidev 4.18), reqtools.library (ReqToolsDev), xpkmaster.library
+(xpk_Develop) and Warp3D.library (Warp3DDev 4.2a), all from Aminet.  FD and
+SFD differ only in "##" for "=="; the same parser reads both.
 
 SFD files are the source: the real name (==libname: timer.device,
 potgo.resource, window.class), the first offset (==bias), reserved slots,
@@ -36,6 +45,8 @@ def parse_sfd(path):
             line = raw.strip()
             if not line or (line.startswith("*") and not proto):
                 continue
+            if line.startswith("##"):
+                line = "==" + line[2:]
             if line.startswith("==") and not proto:
                 word, _, arg = line.partition(" ")
                 arg = arg.strip()
@@ -99,6 +110,11 @@ def main():
                                  "using sfdc's offsets\n" % (f, stem + ".i", wrong[:3]))
                 funcs = sorted({o: n for n, o in sorted(ref.items(), key=lambda kv: kv[1])}.items())
         table[lib] = funcs
+    for spec in sys.argv[3:]:
+        lib, _eq, path = spec.partition("=")
+        _l, funcs = parse_sfd(path)
+        if funcs:
+            table[lib] = funcs
     for f in sorted(os.listdir(lvo_dir)):
         if not f.endswith(".i") or f[:-2] in stems:
             continue
