@@ -221,6 +221,7 @@ struct ProfMark { ULONG pm_Index; char pm_Label[28]; };
 #define PRK_LIB         2       /* the code hull of a library/device        */
 #define PRK_MEMORY      3       /* a MemHeader, for anything left over      */
 #define PRK_LIBSEG      4       /* a hunk of a library, from its seglist    */
+#define PRK_RESIDENT    5       /* a ROM module, from its resident tag      */
 
 struct ProfRange
 {

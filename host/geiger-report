@@ -71,7 +71,7 @@ LIBSEG = struct.Struct(">2L2H")
 PROF_MAGIC = 0x41505232          # 'APR2'
 FMTVALID, OVERFLOW, ODDFORMAT, NTSC, LOSTAUDIO, RATEDIP = 1, 2, 4, 8, 16, 32
 
-PRK_TARGET, PRK_PROFILER, PRK_LIB, PRK_MEMORY, PRK_LIBSEG = 0, 1, 2, 3, 4
+PRK_TARGET, PRK_PROFILER, PRK_LIB, PRK_MEMORY, PRK_LIBSEG, PRK_RESIDENT = 0, 1, 2, 3, 4, 5
 
 CCK_LINE = 227
 
@@ -487,6 +487,23 @@ def resolve_object(objdir, spec):
         if parent == base:
             return None
         base = parent
+
+
+def exe_symbols(nm, exe):
+    """The executable's own HUNK_SYMBOL names, for when there is no map.
+
+    These are the globals the linker kept, the same names Geiger shows on the
+    Amiga.  File-static functions are not among them, so a sample in one is
+    counted under the global before it; a map and the objects fix that."""
+    table = defaultdict(list)
+    module = os.path.basename(exe)
+    for value, stype, name in nm_symbols(nm, exe):
+        sec = SEC_OF_TYPE.get(stype)
+        if sec is not None:
+            table[sec].append((value, name, module))
+    for sec in table:
+        table[sec] = sorted(set(table[sec]))
+    return table
 
 
 def build_symbol_table(nm, mapfile, objdir, unresolved=None):
@@ -1000,6 +1017,24 @@ class Resolver:
                     if pc - self.lvo_addrs[i] > LVO_NEAR:
                         nm = "%s/(after %s)" % (libname, nm.split("/", 1)[1])
                     return (nm, libname)
+
+        # Code just BEFORE a module's first entry point: a device's or
+        # library's private routines often come ahead of the functions its
+        # jump table points at (Emu68's brcm-emmc.device keeps its polling
+        # loop 4 KB below them).  Modules are laid out one after another, so
+        # code that close below a module's entry, with nothing nearer behind
+        # it, is that module's.  Named "(before X)", since which routine it is
+        # cannot be known.
+        if rng is None and self.lvo_addrs:
+            j = bisect.bisect_right(self.lvo_addrs, pc)
+            prev_far = j == 0 or pc - self.lvo_addrs[j - 1] > LVO_WINDOW
+            if j < len(self.lvo_addrs) and prev_far and \
+                    self.lvo_addrs[j] - pc <= LVO_WINDOW:
+                _target, libidx, lvo = self.lvo_rows[j]
+                libname = (self.prof.libs[libidx][3]
+                           if libidx < len(self.prof.libs) else "?")
+                nm = lvo_name(libname, lvo)
+                return ("%s/(before %s)" % (libname, nm.split("/", 1)[1]), libname)
 
         if rng is not None:
             lo, _hi, kind, name = rng
@@ -1704,73 +1739,96 @@ HTML_PAGE = r"""<!doctype html>
 <title>@@TITLE@@</title>
 <style>
 .viz-root{color-scheme:light;--surface-1:#fff;--surface-2:#f4f4f4;--text-primary:#191919;--text-secondary:#666;
- --rule:#e2e2e2;--hit:#191919;--sel:rgba(37,125,224,.14);--sel-edge:#257de0;@@LIGHT@@}
+ --rule:#e2e2e2;--hit:#191919;--sel:rgba(37,125,224,.14);--sel-edge:#257de0;--heat:#f47230;--hot:rgba(244,114,48,.16);@@LIGHT@@}
 @media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .viz-root{color-scheme:dark;--surface-1:#191919;
  --surface-2:#232323;--text-primary:#efefef;--text-secondary:#9c9c9c;--rule:#333;--hit:#efefef;--sel:rgba(51,140,237,.22);
- --sel-edge:#338ced;@@DARK@@}}
+ --sel-edge:#338ced;--heat:#e76624;--hot:rgba(231,102,36,.22);@@DARK@@}}
 :root[data-theme="dark"] .viz-root{color-scheme:dark;--surface-1:#191919;--surface-2:#232323;--text-primary:#efefef;
- --text-secondary:#9c9c9c;--rule:#333;--hit:#efefef;--sel:rgba(51,140,237,.22);--sel-edge:#338ced;@@DARK@@}
+ --text-secondary:#9c9c9c;--rule:#333;--hit:#efefef;--sel:rgba(51,140,237,.22);--sel-edge:#338ced;--heat:#e76624;
+ --hot:rgba(231,102,36,.22);@@DARK@@}
 *{box-sizing:border-box}body{margin:0}
 .viz-root{background:var(--surface-1);color:var(--text-primary);font:13px/1.4 -apple-system,Segoe UI,Helvetica,Arial,sans-serif;
  min-height:100vh;padding:16px 20px}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
 h1{font-size:18px;font-weight:600;margin:0}.sub{color:var(--text-secondary);margin:2px 0 12px}
-.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
 .bar input[type=search]{font:inherit;padding:5px 9px;border:1px solid var(--rule);border-radius:6px;background:var(--surface-1);
- color:inherit;width:240px}
-.bar select,.bar button{font:inherit;padding:4px 9px;border:1px solid var(--rule);border-radius:6px;background:var(--surface-2);
+ color:inherit;width:230px}
+.bar select,.btn{font:inherit;padding:4px 9px;border:1px solid var(--rule);border-radius:6px;background:var(--surface-2);
  color:inherit;cursor:pointer}
-.bar label{display:flex;gap:5px;align-items:center;color:var(--text-secondary);cursor:pointer}
+.bar label{display:flex;gap:5px;align-items:center;color:var(--text-secondary);cursor:pointer;white-space:nowrap}
 .seg{display:inline-flex;border:1px solid var(--rule);border-radius:6px;overflow:hidden}
-.seg button{border:0;border-radius:0;background:var(--surface-1)}.seg button.on{background:var(--surface-2);font-weight:600}
+.seg button{font:inherit;padding:4px 9px;border:0;background:var(--surface-1);color:inherit;cursor:pointer}
+.seg button.on{background:var(--surface-2);font-weight:600}
 #found{color:var(--text-secondary)}
 .legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--text-secondary);margin:0 0 8px}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 .panel{border:1px solid var(--rule);border-radius:8px;padding:10px 12px;margin-bottom:12px;background:var(--surface-1)}
-.ph{display:flex;justify-content:space-between;align-items:baseline;color:var(--text-secondary);font-size:12px;margin-bottom:6px}
-.ph b{color:var(--text-primary);font-weight:600;font-size:13px}
+.ph{display:flex;justify-content:space-between;align-items:baseline;gap:12px;color:var(--text-secondary);font-size:12px;margin-bottom:6px}
+.ph b{color:var(--text-primary);font-weight:600;font-size:13px;white-space:nowrap}
 #tl{width:100%;height:84px;display:block;cursor:crosshair}
 #crumbs{color:var(--text-secondary);min-height:18px;margin-bottom:6px;font-size:12px}
 #crumbs a{color:var(--text-primary);cursor:pointer;text-decoration:underline}
-#fg{width:100%;display:block;cursor:pointer}
-.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
-@media (max-width:1000px){.cols{grid-template-columns:1fr}}
+.fgwrap{position:relative}#fg,#fgo{width:100%;display:block}#fgo{position:absolute;left:0;top:0;pointer-events:none}
+#fg{cursor:pointer}
+.cols{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:12px}
+@media (max-width:1100px){.cols{grid-template-columns:1fr}}
 #detail .none{color:var(--text-secondary)}
 #detail h2{font-size:14px;margin:0 0 2px;word-break:break-all;font-family:Menlo,Consolas,monospace;font-weight:600}
 #detail .meta{color:var(--text-secondary);margin-bottom:8px}
-.kv{display:flex;gap:18px;margin-bottom:8px}.kv div span{display:block;color:var(--text-secondary);font-size:11px}
-.kv div b{font-size:16px;font-variant-numeric:tabular-nums}
+.kv{display:flex;gap:22px;margin-bottom:8px}.kv div span{display:block;color:var(--text-secondary);font-size:11px}
+.kv div b{font-size:17px;font-variant-numeric:tabular-nums}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .mini{width:100%;border-collapse:collapse;font-size:12px;margin-bottom:8px}
 .mini th{text-align:left;color:var(--text-secondary);font-weight:500;border-bottom:1px solid var(--rule);padding:3px 8px 3px 0}
 .mini td{padding:2px 8px 2px 0;border-bottom:1px solid var(--rule);font-family:Menlo,Consolas,monospace;word-break:break-all}
-.mini td.n{text-align:right;font-variant-numeric:tabular-nums;font-family:inherit;white-space:nowrap}
+.mini td.n,.mini th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mini td.n{font-family:inherit}
 .mini tr.click{cursor:pointer}.mini tr.click:hover td{background:var(--surface-2)}
 .mini i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:-1px}
 .meter{display:inline-block;height:6px;border-radius:3px;background:var(--sel-edge);vertical-align:1px;margin-left:6px;opacity:.7}
-#tablewrap{max-height:430px;overflow:auto}
+#tablewrap{max-height:520px;overflow:auto}
 #ftable th{cursor:pointer;position:sticky;top:0;background:var(--surface-1)}
 #ftable tr.on td{background:var(--sel)}
+.code{max-height:420px;overflow:auto;border:1px solid var(--rule);border-radius:6px;font:11.5px/1.45 Menlo,Consolas,monospace}
+.code table{border-collapse:collapse;width:100%}
+.code td{padding:0 8px 0 0;white-space:pre}
+.code td.o{color:var(--text-secondary);padding-left:8px;width:1%}
+.code td.c{text-align:right;width:1%;color:var(--text-secondary);font-variant-numeric:tabular-nums}
+.code td.h{width:64px}.code td.h span{display:block;height:8px;border-radius:2px;background:var(--heat)}
+.code tr.hot td{background:var(--hot)}.code tr.hot td.c{color:var(--text-primary);font-weight:600}
+.code tr.src td{color:var(--text-secondary);font-family:inherit;padding-top:4px;font-style:italic;background:var(--surface-2)}
 #tip{position:fixed;pointer-events:none;background:var(--surface-1);color:var(--text-primary);border:1px solid var(--rule);
  border-radius:6px;padding:6px 9px;box-shadow:0 2px 10px rgba(0,0,0,.2);display:none;max-width:560px;font-size:12px;z-index:5}
 #tip b{font-family:Menlo,Consolas,monospace;font-weight:600;word-break:break-all}#tip span{color:var(--text-secondary)}
 .hint{color:var(--text-secondary);font-size:12px}
 kbd{font:11px Menlo,monospace;border:1px solid var(--rule);border-radius:3px;padding:0 4px}
+#help{display:none}#help.on{display:block}#help p{margin:4px 0;max-width:980px}#help b{color:var(--text-primary)}
 </style></head><body><div class="viz-root">
-<h1>@@TITLE@@</h1><p class="sub">@@SUB@@</p>
+<div class="top"><div><h1>@@TITLE@@</h1><p class="sub">@@SUB@@</p></div>
+ <button class="btn" id="helpbtn">How to read this</button></div>
+<div class="panel hint" id="help">
+ <p><b>Self</b> is time spent in a function's own instructions. <b>Total</b> adds the functions it calls. A function with high self time is where to optimise; one with high total and low self is where to look for what it calls.</p>
+ <p><b>Flame</b> puts the program's entry at the bottom and what it calls above; <b>Icicle</b> turns that upside down. <b>Inverted</b> puts every function at the bottom with its callers above: use it when stacks were scanned (CALLSCAN=), since those do not always reach main.</p>
+ <p><b>Click</b> a function to inspect it: callers, callees and, for the program's own code, its instructions with the samples that landed on each. <b>Double-click</b> to zoom into it; the trail above the graph leads back. <b>Drag</b> across the timeline to look at part of the run; with a function selected, the timeline shows when it ran.</p>
+ <p>Width is the share of samples; colour is the kind of code, not heat. A name such as <b>exec.library/(after InitStruct)</b> means a place in Kickstart that is not near any entry point; Kickstart carries no symbols for its private routines. The address of this view, with its selection, zoom and range, can be bookmarked or shared.</p>
+ <p><kbd>/</kbd> search &nbsp; <kbd>Esc</kbd> reset &nbsp; <kbd>m</kbd> group by module &nbsp; <kbd>i</kbd> inverted &nbsp; <kbd>?</kbd> this help</p>
+</div>
 <div class="bar">
  <input id="q" type="search" placeholder="Search functions (text or /regex/)">
  <span id="found"></span>
  <select id="task"></select>
  <label><input id="idle" type="checkbox" checked> hide idle</label>
- <span class="seg"><button id="vflame" class="on" title="callers below, callees above">Flame</button><button id="vice" title="callers above, callees below">Icicle</button><button id="vinv" title="each function at the bottom, its callers above: robust when stacks do not reach main">Inverted</button></span>
- <button id="reset">Reset</button>
- <span class="hint"><kbd>/</kbd> search &nbsp;<kbd>Esc</kbd> reset &nbsp;drag the timeline to pick a time range</span>
+ <label title="fold functions into their modules: object files, libraries and devices"><input id="bymod" type="checkbox"> by module</label>
+ <span class="seg"><button id="vflame" class="on" title="the program's entry at the bottom">Flame</button><button id="vice" title="the program's entry at the top">Icicle</button><button id="vinv" title="each function at the bottom, its callers above">Inverted</button></span>
+ <button class="btn" id="reset">Reset</button>
 </div>
 <div class="legend" id="legend"></div>
 <div class="panel"><div class="ph"><b>Timeline</b><span id="tlinfo"></span></div><canvas id="tl"></canvas></div>
-<div class="panel"><div class="ph"><b>Flame graph</b><span>width = share of samples in the selection; click to zoom, click a function to inspect it</span></div>
- <div id="crumbs"></div><canvas id="fg"></canvas></div>
+<div class="panel"><div class="ph"><b>Flame graph</b><span>click to inspect · double-click to zoom · width is the share of samples</span></div>
+ <div id="crumbs"></div><div class="fgwrap"><canvas id="fg"></canvas><canvas id="fgo"></canvas></div></div>
 <div class="cols">
- <div class="panel" id="detail"><div class="none">Click a function in the graph or the table to see who calls it, what it calls, and its self and total time.</div></div>
+ <div class="panel" id="detail"></div>
  <div class="panel"><div class="ph"><b>Functions</b><span>click a header to sort, a row to inspect</span></div>
   <div id="tablewrap"><table class="mini" id="ftable"><thead><tr><th data-k="n">Function</th><th data-k="s" class="n">Self</th>
   <th data-k="t" class="n">Total</th></tr></thead><tbody></tbody></table></div></div>
@@ -1778,158 +1836,190 @@ kbd{font:11px Menlo,monospace;border:1px solid var(--rule);border-radius:3px;pad
 <div id="tip"></div>
 </div>
 <script>
-const D=@@DATA@@;            // {frames:[[name,kind,module]],stacks:[[fid...]],samp:[stackIdx],time:[ms],kinds:[[k,label]],rate,note}
-const KIND=Object.fromEntries(D.kinds.map((k,i)=>[k[0],i]));
+const D=@@DATA@@;  // frames:[[name,kind,module]], stacks:[[fid..]], samp, time(ms), kinds, rate, note, code:{name:{ins:[[off,text,n,line]]}}
 const css=getComputedStyle(document.querySelector('.viz-root'));
-function col(k){return css.getPropertyValue('--k-'+k).trim()} function tcol(k){return css.getPropertyValue('--t-'+k).trim()}
+const col=k=>css.getPropertyValue('--k-'+k).trim(),tcol=k=>css.getPropertyValue('--t-'+k).trim(),cv=v=>css.getPropertyValue(v).trim();
 const $=id=>document.getElementById(id);
-const tip=$('tip'),fg=$('fg'),tl=$('tl');
-let range=null,task=-1,hideIdle=true,mode='flame',query=null,zoom=[],sel=-1,sortK='s',sortDir=-1;
-const IDLE=D.frames.findIndex(f=>f[1]==='idle');
-// The inverted stacks: the function the sample is in first, then its callers.
-const INV=D.stacks.map(st=>st.slice(1).reverse());
-function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
-function fname(f){return D.frames[f][0]}
-function match(n){if(!query)return false;return query instanceof RegExp?query.test(n):n.toLowerCase().includes(query)}
+const tip=$('tip'),fg=$('fg'),fgo=$('fgo'),tl=$('tl');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const KIND=Object.fromEntries(D.kinds.map((k,i)=>[k[0],i]));
+
+// ---- the two ways of naming frames: by function, and folded into modules
+const F=D.frames.slice();                       // [name,kind,module]
+const MODF=new Map();                           // module name -> frame id
+function modFrame(f){const [n,k,m]=F[f];if(k==='task'||k==='idle')return f;const key=(m||n);
+ if(!MODF.has(key)){MODF.set(key,F.length);F.push([key,k,key])}return MODF.get(key)}
+const nF=D.frames.length;for(let f=0;f<nF;f++)modFrame(f);
+const MSTK=D.stacks.map(st=>{const o=[];for(const f of st){const m=modFrame(f);if(o[o.length-1]!==m)o.push(m)}return o});
+const IDLE=F.findIndex(f=>f[1]==='idle');
+let S={range:null,task:-1,idle:true,mod:false,mode:'flame',q:'',zoom:[],sel:-1,sortK:'s',sortDir:-1};
+let query=null;
+const stacksOf=()=>S.mod?MSTK:D.stacks;
+const fname=f=>F[f][0];
+function setQuery(v){S.q=v;v=v.trim();if(!v)query=null;else if(v.length>2&&v[0]==='/'&&v.endsWith('/')){try{query=new RegExp(v.slice(1,-1),'i')}catch(_){query=null}}else query=v.toLowerCase()}
+const match=n=>query?(query instanceof RegExp?query.test(n):n.toLowerCase().includes(query)):false;
+
 $('legend').innerHTML=D.kinds.filter(k=>k[0]!=='task').map(k=>`<span><i style="background:${col(k[0])}"></i>${esc(k[1])}</span>`).join('');
-// tasks: the root frame of each stack
 const tasks=[...new Set(D.stacks.map(s=>s[0]))];
 $('task').innerHTML='<option value="-1">all tasks</option>'+tasks.map(t=>`<option value="${t}">${esc(fname(t))}</option>`).join('');
 
-// ---- selection -> counts per stack
-function selected(){const n=D.samp.length,cnt=new Float64Array(D.stacks.length);let tot=0;
- for(let i=0;i<n;i++){const t=D.time[i];if(range&&(t<range[0]||t>range[1]))continue;const s=D.samp[i],st=D.stacks[s];
-  if(task>=0&&st[0]!==task)continue;if(hideIdle&&IDLE>=0&&st[st.length-1]===IDLE)continue;cnt[s]++;tot++}
+function selected(){const STK=stacksOf(),n=D.samp.length,cnt=new Float64Array(STK.length);let tot=0;
+ for(let i=0;i<n;i++){const t=D.time[i];if(S.range&&(t<S.range[0]||t>S.range[1]))continue;const s=D.samp[i],st=STK[s];
+  if(S.task>=0&&st[0]!==S.task)continue;if(S.idle&&IDLE>=0&&st[st.length-1]===IDLE)continue;cnt[s]++;tot++}
  return {cnt,tot}}
-function buildTree(cnt){const root={f:-1,v:0,self:0,c:new Map()};
- for(let s=0;s<cnt.length;s++){const n=cnt[s];if(!n)continue;const st=mode==='inverted'?INV[s]:D.stacks[s];
-  let pre=0;for(;pre<zoom.length;pre++)if(st[pre]!==zoom[pre])break;if(pre<zoom.length)continue;
-  let node=root;node.v+=n;for(let i=zoom.length;i<st.length;i++){const f=st[i];let c=node.c.get(f);
+function buildTree(cnt){const STK=stacksOf(),root={f:-1,v:0,self:0,c:new Map()};
+ for(let s=0;s<cnt.length;s++){const n=cnt[s];if(!n)continue;let st=STK[s];if(S.mode==='inverted')st=st.slice(1).reverse();
+  let pre=0;for(;pre<S.zoom.length;pre++)if(st[pre]!==S.zoom[pre])break;if(pre<S.zoom.length)continue;
+  let node=root;node.v+=n;for(let i=S.zoom.length;i<st.length;i++){const f=st[i];let c=node.c.get(f);
    if(!c){c={f,v:0,self:0,c:new Map()};node.c.set(f,c)}c.v+=n;node=c}node.self+=n}
  return root}
 
-// ---- flame graph
-const ROW=19;let rects=[];
-function drawFlame(){const {cnt,tot}=selected();const root=buildTree(cnt);const W=fg.clientWidth;
+// ---- flame graph, with a hover overlay that marks every place a function appears
+const ROW=19;let rects=[],lastRoot=null,lastTot=0,hoverF=-1;
+function drawFlame(){const {cnt,tot}=selected();const root=buildTree(cnt);lastRoot=root;lastTot=root.v;const W=fg.clientWidth;
  let depth=0;(function d(n,l){depth=Math.max(depth,l);for(const c of n.c.values())d(c,l+1)})(root,0);
- const H=Math.max(depth,1)*ROW+2,dpr=devicePixelRatio||1;fg.width=W*dpr;fg.height=H*dpr;fg.style.height=H+'px';
- const g=fg.getContext('2d');g.scale(dpr,dpr);g.clearRect(0,0,W,H);g.font='11px Menlo,Consolas,monospace';g.textBaseline='middle';
- rects=[];const total=root.v||1;let matched=0;
+ const H=Math.max(depth,1)*ROW+2,dpr=devicePixelRatio||1;
+ for(const c of [fg,fgo]){c.width=W*dpr;c.height=H*dpr;c.style.height=H+'px'}
+ const g=fg.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);g.font='11px Menlo,Consolas,monospace';g.textBaseline='middle';
+ rects=[];const total=root.v||1;
  (function walk(n,x,l){const kids=[...n.c.values()].sort((a,b)=>b.v-a.v);let cx=x;
-  for(const c of kids){const w=W*c.v/total;if(w>=0.4){const y=mode==='icicle'?(l)*ROW:H-(l+1)*ROW;
-    const kind=D.frames[c.f][1],nm=fname(c.f),m=match(nm),dim=(query&&!m)||(sel>=0&&!m&&c.f!==sel&&query===null&&false);
+  for(const c of kids){const w=W*c.v/total;if(w>=0.4){const y=S.mode==='icicle'?l*ROW:H-(l+1)*ROW;
+    const kind=F[c.f][1],nm=fname(c.f),m=match(nm);
     g.globalAlpha=query&&!m?0.28:1;g.fillStyle=col(kind);g.fillRect(cx,y+1,Math.max(w-1,0.6),ROW-2);
-    if(c.f===sel){g.globalAlpha=1;g.strokeStyle=css.getPropertyValue('--hit');g.lineWidth=2;g.strokeRect(cx+1,y+2,Math.max(w-3,1),ROW-4)}
-    if(m)matched+=0;if(w>34){g.fillStyle=tcol(kind);const max=Math.floor((w-8)/6.7);
+    if(w>34){g.fillStyle=tcol(kind);const max=Math.floor((w-8)/6.7);
      g.fillText(nm.length>max?nm.slice(0,Math.max(max-1,1))+'…':nm,cx+4,y+ROW/2+0.5)}
-    rects.push([cx,y,w,c,l]);walk(c,cx,l+1)}cx+=w}})(root,0,0);
- g.globalAlpha=1;
- if(query){let s=0;(function cntm(n){if(n.f>=0&&match(fname(n.f))){s+=n.v;return}for(const c of n.c.values())cntm(c)})(root);
+    rects.push([cx,y,w,c]);walk(c,cx,l+1)}cx+=w}})(root,0,0);
+ g.globalAlpha=1;drawOverlay();
+ if(query){let s=0;(function cm(n){if(n.f>=0&&match(fname(n.f))){s+=n.v;return}for(const c of n.c.values())cm(c)})(root);
   $('found').textContent=`${s} samples (${(100*s/total).toFixed(1)}%) match`}else $('found').textContent='';
- $('crumbs').innerHTML=['<a data-z="0">all</a>'].concat(zoom.map((f,i)=>i<zoom.length-1?`<a data-z="${i+1}">${esc(fname(f))}</a>`:esc(fname(f)))).join(' › ')
-  +` <span class="hint">· ${tot} samples in view</span>`;
- return {root,tot}}
-$('crumbs').onclick=e=>{const z=e.target.dataset.z;if(z===undefined)return;zoom=zoom.slice(0,+z);draw()};
+ $('crumbs').innerHTML=['<a data-z="0">all</a>'].concat(S.zoom.map((f,i)=>i<S.zoom.length-1?`<a data-z="${i+1}">${esc(fname(f))}</a>`:esc(fname(f)))).join(' › ')
+  +` <span class="hint">· ${tot} samples in view${S.zoom.length?' · double-click empty space or Esc to zoom out':''}</span>`}
+function drawOverlay(){const dpr=devicePixelRatio||1,g=fgo.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,fgo.width,fgo.height);
+ for(const [x,y,w,c] of rects){if(c.f===S.sel){g.strokeStyle=cv('--hit');g.lineWidth=2;g.strokeRect(x+1,y+2,Math.max(w-3,1),ROW-4)}
+  else if(c.f===hoverF){g.strokeStyle=cv('--sel-edge');g.lineWidth=1.5;g.strokeRect(x+.75,y+1.75,Math.max(w-2.5,1),ROW-3.5)}}}
+$('crumbs').onclick=e=>{const z=e.target.dataset.z;if(z===undefined)return;S.zoom=S.zoom.slice(0,+z);draw()};
 function hit(e){const r=fg.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
  for(const q of rects)if(x>=q[0]&&x<q[0]+q[2]&&y>=q[1]&&y<q[1]+ROW)return q;return null}
-fg.onmousemove=e=>{const q=hit(e);if(!q){tip.style.display='none';return}const c=q[3],tot=lastTot||1;
- tip.innerHTML=`<b>${esc(fname(c.f))}</b><br><span>${esc(D.frames[c.f][2]||'')}</span><br>`+
-  `total ${c.v} samples (${(100*c.v/tot).toFixed(1)}%) · self ${c.self} (${(100*c.self/tot).toFixed(1)}%)`+
-  (c.c.size?'<br><span>click to zoom and inspect</span>':'<br><span>click to inspect</span>');
- tip.style.display='block';tip.style.left=Math.min(e.clientX+14,innerWidth-tip.offsetWidth-8)+'px';tip.style.top=(e.clientY+14)+'px'};
-fg.onmouseleave=()=>tip.style.display='none';
-fg.onclick=e=>{const q=hit(e);if(!q)return;const c=q[3];
- if(c.c.size){// zoom: the path from the zoom root down to this frame
-  const path=[];(function find(n,trail){for(const k of n.c.values()){if(k===c){path.push(...trail,k.f);return true}
-   if(find(k,[...trail,k.f]))return true}return false})(lastRoot,[]);zoom=zoom.concat(path)}
- select(c.f)};
+function showTip(e,html){tip.innerHTML=html;tip.style.display='block';
+ tip.style.left=Math.min(e.clientX+14,innerWidth-tip.offsetWidth-8)+'px';tip.style.top=Math.min(e.clientY+14,innerHeight-tip.offsetHeight-8)+'px'}
+fg.onmousemove=e=>{const q=hit(e);const f=q?q[3].f:-1;if(f!==hoverF){hoverF=f;drawOverlay()}
+ if(!q){tip.style.display='none';return}const c=q[3],tot=lastTot||1;
+ showTip(e,`<b>${esc(fname(c.f))}</b><br><span>${esc(F[c.f][2]||'')}</span><br>`+
+  `here: ${c.v} samples (${(100*c.v/tot).toFixed(1)}%), self ${c.self} · click to inspect, double-click to zoom`)};
+fg.onmouseleave=()=>{tip.style.display='none';hoverF=-1;drawOverlay()};
+fg.onclick=e=>{const q=hit(e);if(q)select(q[3].f)};
+fg.ondblclick=e=>{const q=hit(e);if(!q){S.zoom=S.zoom.slice(0,-1);draw();return}const c=q[3];if(!c.c.size)return;
+ const path=[];(function find(n,trail){for(const k of n.c.values()){if(k===c){path.push(...trail,k.f);return true}
+  if(find(k,[...trail,k.f]))return true}return false})(lastRoot,[]);S.zoom=S.zoom.concat(path);select(c.f)};
 
 // ---- timeline
-const BINS=()=>Math.max(60,Math.floor(tl.clientWidth/3));
-const tmax=D.time.length?D.time[D.time.length-1]:1;let drag=null;
+const tmax=D.time.length?Math.max(D.time[D.time.length-1],1):1;let drag=null;
 function drawTimeline(){const W=tl.clientWidth,H=84,dpr=devicePixelRatio||1;tl.width=W*dpr;tl.height=H*dpr;
- const g=tl.getContext('2d');g.scale(dpr,dpr);g.clearRect(0,0,W,H);const nb=BINS(),K=D.kinds.length;
- const bins=Array.from({length:nb},()=>new Float64Array(K));let mx=1;
- for(let i=0;i<D.samp.length;i++){const st=D.stacks[D.samp[i]];if(task>=0&&st[0]!==task)continue;
-  const leaf=st[st.length-1];if(hideIdle&&leaf===IDLE)continue;const b=Math.min(nb-1,Math.floor(D.time[i]/(tmax||1)*nb));
-  let k;if(sel>=0||query){const on=sel>=0?st.includes(sel):st.some(f=>match(fname(f)));k=on?KIND[D.frames[sel>=0?sel:leaf][1]]:KIND.task}
-  else k=KIND[D.frames[leaf][1]];bins[b][k]++}
+ const g=tl.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);const nb=Math.max(60,Math.floor(W/3)),K=D.kinds.length;
+ const STK=stacksOf(),bins=Array.from({length:nb},()=>new Float64Array(K));let mx=1;const focus=S.sel>=0||query;
+ for(let i=0;i<D.samp.length;i++){const st=STK[D.samp[i]];if(S.task>=0&&st[0]!==S.task)continue;
+  const leaf=st[st.length-1];if(S.idle&&leaf===IDLE)continue;const b=Math.min(nb-1,Math.floor(D.time[i]/tmax*nb));
+  let k;if(focus){const on=S.sel>=0?st.includes(S.sel):st.some(f=>match(fname(f)));k=on?KIND[F[S.sel>=0?S.sel:leaf][1]]:KIND.task}
+  else k=KIND[F[leaf][1]];bins[b][k]++}
  for(const b of bins){let s=0;for(const v of b)s+=v;mx=Math.max(mx,s)}
- const bw=W/nb,ph=H-14;
- bins.forEach((b,i)=>{let y=ph;for(let k=0;k<K;k++){if(!b[k])continue;const h=b[k]/mx*(ph-4);g.fillStyle=col(D.kinds[k][0]);
+ const bw=W/nb,ph=H-14,order=focus?[...Array(K).keys()].filter(k=>D.kinds[k][0]!=='task').concat([KIND.task]):[...Array(K).keys()];
+ bins.forEach((b,i)=>{let y=ph;for(const k of order){if(!b[k])continue;const h=b[k]/mx*(ph-4);g.fillStyle=col(D.kinds[k][0]);
   g.fillRect(i*bw,y-h,Math.max(bw-1,1),h);y-=h}});
- g.fillStyle=css.getPropertyValue('--text-secondary');g.font='10px -apple-system,Helvetica,sans-serif';
- for(let k=0;k<=4;k++){const t=tmax*k/4,x=Math.min(W-30,Math.max(0,W*k/4-(k?15:0)));g.fillText((t/1000).toFixed(2)+' s',x,H-2)}
- const r=drag||range;if(r){const x0=r[0]/tmax*W,x1=r[1]/tmax*W;g.fillStyle=css.getPropertyValue('--sel');
-  g.fillRect(Math.min(x0,x1),0,Math.abs(x1-x0),ph);g.strokeStyle=css.getPropertyValue('--sel-edge');g.lineWidth=1.5;
-  g.strokeRect(Math.min(x0,x1)+.5,.5,Math.abs(x1-x0),ph-1)}
- $('tlinfo').textContent=range?`selected ${(range[0]/1000).toFixed(3)} – ${(range[1]/1000).toFixed(3)} s · double-click to clear`
-  :(sel>=0?`coloured: when ${fname(sel)} is on the stack · `:query?'coloured: samples matching the search · ':'')+
-   `${(tmax/1000).toFixed(2)} s, ${D.samp.length} samples at ${D.rate} Hz${D.note?' · '+D.note:''}`}
-function tAt(e){const r=tl.getBoundingClientRect();return Math.max(0,Math.min(tmax,(e.clientX-r.left)/r.width*tmax))}
+ g.fillStyle=cv('--text-secondary');g.font='10px -apple-system,Helvetica,sans-serif';
+ for(let k=0;k<=4;k++){const t=tmax*k/4,x=Math.min(W-34,Math.max(0,W*k/4-(k?16:0)));g.fillText((t/1000).toFixed(2)+' s',x,H-2)}
+ const r=drag||S.range;if(r){const x0=r[0]/tmax*W,x1=r[1]/tmax*W;g.fillStyle=cv('--sel');
+  g.fillRect(Math.min(x0,x1),0,Math.abs(x1-x0),ph);g.strokeStyle=cv('--sel-edge');g.lineWidth=1.5;g.strokeRect(Math.min(x0,x1)+.5,.5,Math.abs(x1-x0),ph-1)}
+ $('tlinfo').textContent=(S.range?`${(S.range[0]/1000).toFixed(3)}–${(S.range[1]/1000).toFixed(3)} s selected (double-click to clear) · `:'')+
+  (S.sel>=0?`coloured: when ${fname(S.sel)} is on the stack · `:query?'coloured: samples matching the search · ':'')+
+  `${(tmax/1000).toFixed(2)} s, ${D.samp.length} samples at ${D.rate} Hz${D.note?' · '+D.note:''}`}
+const tAt=e=>{const r=tl.getBoundingClientRect();return Math.max(0,Math.min(tmax,(e.clientX-r.left)/r.width*tmax))};
 tl.onmousedown=e=>{const t=tAt(e);drag=[t,t];drawTimeline()};
-addEventListener('mousemove',e=>{if(!drag)return;drag[1]=tAt(e);drawTimeline()});
-addEventListener('mouseup',()=>{if(!drag)return;const a=Math.min(...drag),b=Math.max(...drag);drag=null;
- range=(b-a)>tmax/400?[a,b]:null;draw()});
-tl.ondblclick=()=>{range=null;draw()};
-tl.onmousemove=e=>{if(drag)return;const t=tAt(e);tip.innerHTML=`<span>${(t/1000).toFixed(3)} s · drag to select a range</span>`;
- tip.style.display='block';tip.style.left=Math.min(e.clientX+14,innerWidth-tip.offsetWidth-8)+'px';tip.style.top=(e.clientY+14)+'px'};
+addEventListener('mousemove',e=>{if(drag){drag[1]=tAt(e);drawTimeline()}});
+addEventListener('mouseup',()=>{if(!drag)return;const a=Math.min(...drag),b=Math.max(...drag);drag=null;S.range=(b-a)>tmax/400?[a,b]:S.range;draw()});
+tl.ondblclick=()=>{S.range=null;draw()};
+tl.onmousemove=e=>{if(!drag)showTip(e,`<span>${(tAt(e)/1000).toFixed(3)} s · drag to select a range</span>`)};
 tl.onmouseleave=()=>tip.style.display='none';
 
-// ---- function stats over the selection
-function fstats(cnt,tot){const self=new Float64Array(D.frames.length),total=new Float64Array(D.frames.length);
- for(let s=0;s<cnt.length;s++){const n=cnt[s];if(!n)continue;const st=D.stacks[s];self[st[st.length-1]]+=n;
+// ---- function statistics over the selection
+function fstats(cnt){const STK=stacksOf(),self=new Float64Array(F.length),total=new Float64Array(F.length);
+ for(let s=0;s<cnt.length;s++){const n=cnt[s];if(!n)continue;const st=STK[s];self[st[st.length-1]]+=n;
   const seen=new Set();for(let i=1;i<st.length;i++){const f=st[i];if(!seen.has(f)){seen.add(f);total[f]+=n}}}
  return {self,total}}
-function drawTable(cnt,tot){const {self,total}=fstats(cnt,tot);const rows=[];
- for(let f=0;f<D.frames.length;f++){if(!total[f]||D.frames[f][1]==='task')continue;const nm=fname(f);
-  if(query&&!match(nm))continue;rows.push([f,nm,self[f],total[f]])}
- rows.sort((a,b)=>sortK==='n'?sortDir*a[1].localeCompare(b[1]):sortDir*((sortK==='s'?a[2]-b[2]:a[3]-b[3])||(a[3]-b[3])));
- const t=tot||1,mx=Math.max(1,...rows.slice(0,1).map(r=>sortK==='t'?r[3]:r[2]));
- $('ftable').querySelector('tbody').innerHTML=rows.slice(0,400).map(r=>`<tr class="click${r[0]===sel?' on':''}" data-f="${r[0]}">`+
-  `<td><i style="background:${col(D.frames[r[0]][1])}"></i>${esc(r[1])}</td>`+
-  `<td class="n">${r[2]?(100*r[2]/t).toFixed(1)+'%':''}<span class="meter" style="width:${Math.round(40*r[2]/t)}px"></span></td>`+
+function drawTable(cnt,tot){const {self,total}=fstats(cnt);const rows=[];
+ for(let f=0;f<F.length;f++){if(!total[f]||F[f][1]==='task')continue;const nm=fname(f);if(query&&!match(nm))continue;rows.push([f,nm,self[f],total[f]])}
+ rows.sort((a,b)=>S.sortK==='n'?S.sortDir*a[1].localeCompare(b[1]):S.sortDir*((S.sortK==='s'?a[2]-b[2]:a[3]-b[3])||(a[3]-b[3])));
+ const t=tot||1;
+ $('ftable').querySelector('tbody').innerHTML=rows.slice(0,500).map(r=>`<tr class="click${r[0]===S.sel?' on':''}" data-f="${r[0]}">`+
+  `<td><i style="background:${col(F[r[0]][1])}"></i>${esc(r[1])}</td>`+
+  `<td class="n">${r[2]?(100*r[2]/t).toFixed(1)+'%':''}<span class="meter" style="width:${Math.round(44*r[2]/t)}px"></span></td>`+
   `<td class="n">${(100*r[3]/t).toFixed(1)}%</td></tr>`).join('');
- [...document.querySelectorAll('#ftable th')].forEach(th=>{th.textContent=th.textContent.replace(/ [▲▼]$/,'')+(th.dataset.k===sortK?(sortDir<0?' ▼':' ▲'):'')})}
-$('ftable').onclick=e=>{const th=e.target.closest('th');if(th){const k=th.dataset.k;sortDir=k===sortK?-sortDir:(k==='n'?1:-1);sortK=k;draw();return}
+ for(const th of document.querySelectorAll('#ftable th'))th.textContent=th.textContent.replace(/ [▲▼]$/,'')+(th.dataset.k===S.sortK?(S.sortDir<0?' ▼':' ▲'):'')}
+$('ftable').onclick=e=>{const th=e.target.closest('th');if(th){const k=th.dataset.k;S.sortDir=k===S.sortK?-S.sortDir:(k==='n'?1:-1);S.sortK=k;draw();return}
  const tr=e.target.closest('tr[data-f]');if(tr)select(+tr.dataset.f)};
 
-// ---- detail: callers and callees of the selected function
-function drawDetail(cnt,tot){const el=$('detail');if(sel<0){el.innerHTML='<div class="none">Click a function in the graph or the table to see who calls it, what it calls, and its self and total time.</div>';return}
- let self=0,total=0;const callers=new Map(),callees=new Map();
- for(let s=0;s<cnt.length;s++){const n=cnt[s];if(!n)continue;const st=D.stacks[s];const i=st.indexOf(sel);if(i<0)continue;total+=n;
+// ---- the selected function: numbers, callers, callees, code
+function codeHtml(name){const c=D.code&&D.code[name];if(!c)return '';
+ const mx=Math.max(1,...c.ins.map(r=>r[2])),tot=c.ins.reduce((a,r)=>a+r[2],0)||1;let last=null,hot=-1,hv=-1;
+ c.ins.forEach((r,i)=>{if(r[2]>hv){hv=r[2];hot=i}});
+ const rows=c.ins.map((r,i)=>{let s='';if(r[3]&&r[3]!==last){last=r[3];s=`<tr class="src"><td colspan="4">${esc(r[3])}</td></tr>`}
+  return s+`<tr class="${r[2]&&r[2]>=mx*0.25?'hot':''}" ${i===hot?'id="hotins"':''}><td class="o">${esc(r[0])}</td>`+
+   `<td class="h">${r[2]?`<span style="width:${Math.max(2,Math.round(64*r[2]/mx))}px"></span>`:''}</td>`+
+   `<td class="c">${r[2]?r[2]+' · '+(100*r[2]/tot).toFixed(1)+'%':''}</td><td>${esc(r[1])}</td></tr>`}).join('');
+ return `<div class="ph" style="margin-top:6px"><b>Instructions</b><span>${c.ins.length} shown${c.trunc?' (around the hottest)':''}, `+
+  `samples in this function's own code; hottest highlighted</span></div><div class="code"><table>${rows}</table></div>`}
+function drawDetail(cnt,tot){const el=$('detail');
+ if(S.sel<0){el.innerHTML='<div class="none">Click a function in the graph or the table to see who calls it, what it calls, its self and total time and, for the program\'s own code, where in it the time goes.</div>';return}
+ const STK=stacksOf();let self=0,total=0;const callers=new Map(),callees=new Map();
+ for(let s=0;s<cnt.length;s++){const n=cnt[s];if(!n)continue;const st=STK[s];const i=st.indexOf(S.sel);if(i<0)continue;total+=n;
   if(i===st.length-1)self+=n;else callees.set(st[i+1],(callees.get(st[i+1])||0)+n);
   if(i>0)callers.set(st[i-1],(callers.get(st[i-1])||0)+n)}
- const t=tot||1,fr=D.frames[sel];
- const list=(m,title)=>{const r=[...m.entries()].sort((a,b)=>b[1]-a[1]).slice(0,12);if(!r.length)return '';
-  return `<table class="mini"><thead><tr><th>${title}</th><th class="n">samples</th><th class="n">share of this</th></tr></thead><tbody>`+
-   r.map(([f,n])=>`<tr class="click" data-f="${f}"><td><i style="background:${col(D.frames[f][1])}"></i>${esc(fname(f))}</td>`+
-   `<td class="n">${n}</td><td class="n">${(100*n/(total||1)).toFixed(1)}%</td></tr>`).join('')+'</tbody></table>'};
+ const t=tot||1,fr=F[S.sel];
+ const list=(m,title)=>{const r=[...m.entries()].sort((a,b)=>b[1]-a[1]).slice(0,10);
+  return `<table class="mini"><thead><tr><th>${title}</th><th class="n">share</th></tr></thead><tbody>`+
+   (r.length?r.map(([f,n])=>`<tr class="click" data-f="${f}"><td><i style="background:${col(F[f][1])}"></i>${esc(fname(f))}</td>`+
+   `<td class="n">${(100*n/(total||1)).toFixed(1)}%</td></tr>`).join(''):`<tr><td class="hint" style="font-family:inherit">none</td><td></td></tr>`)+'</tbody></table>'};
+ const noStacks=!D.stacked;
  el.innerHTML=`<h2>${esc(fr[0])}</h2><div class="meta">${esc(fr[2]||'')} · ${esc(D.kinds[KIND[fr[1]]][1])}</div>`+
   `<div class="kv"><div><span>total</span><b>${(100*total/t).toFixed(1)}%</b> <span>${total} samples</span></div>`+
   `<div><span>self</span><b>${(100*self/t).toFixed(1)}%</b> <span>${self} samples</span></div></div>`+
-  list(callers,'called by')+list(callees,'calls')+(total&&!callers.size&&!callees.size?'<div class="hint">No call stacks in this profile: run Geiger with CALLS= or CALLSCAN= to see callers and callees.</div>':'')}
+  (noStacks?'<div class="hint">This profile has no call stacks: run Geiger with CALLS= or CALLSCAN= to see callers and callees.</div>':
+   `<div class="two"><div>${list(callers,'called by')}</div><div>${list(callees,'calls')}</div></div>`)+
+  (S.mod?'':codeHtml(fr[0]));
+ const h=document.getElementById('hotins');if(h){const box=h.closest('.code');box.scrollTop=h.offsetTop-box.clientHeight/3}}
 $('detail').onclick=e=>{const tr=e.target.closest('tr[data-f]');if(tr)select(+tr.dataset.f)};
 
+// ---- state in the address, so a view can be bookmarked or sent
+function save(){const st={r:S.range&&S.range.map(x=>+x.toFixed(1)),t:S.task>=0?fname(S.task):undefined,i:S.idle?undefined:0,
+  m:S.mod?1:undefined,v:S.mode!=='flame'?S.mode:undefined,q:S.q||undefined,z:S.zoom.length?S.zoom.map(fname):undefined,
+  s:S.sel>=0?fname(S.sel):undefined};history.replaceState(null,'','#'+encodeURIComponent(JSON.stringify(st)))}
+function load(){if(location.hash.length<2)return false;try{const st=JSON.parse(decodeURIComponent(location.hash.slice(1)));
+ const byName=n=>{const i=F.findIndex(f=>f[0]===n);return i};S.mod=!!st.m;S.idle=st.i!==0;S.mode=st.v||'flame';
+ S.range=st.r||null;S.task=st.t?byName(st.t):-1;setQuery(st.q||'');S.zoom=(st.z||[]).map(byName).filter(x=>x>=0);
+ S.sel=st.s?byName(st.s):-1;return true}catch(_){return false}}
+
 // ---- wiring
-let lastTot=0,lastRoot=null;
-function draw(){const r=drawFlame();lastTot=r.tot;lastRoot=r.root;const {cnt,tot}=selected();drawTimeline();drawTable(cnt,tot);drawDetail(cnt,tot)}
-function select(f){sel=f;draw()}
-$('q').oninput=e=>{const v=e.target.value.trim();if(!v)query=null;else if(v.length>2&&v[0]==='/'&&v.endsWith('/')){try{query=new RegExp(v.slice(1,-1),'i')}catch(_){query=null}}else query=v.toLowerCase();draw()};
-$('task').onchange=e=>{task=+e.target.value;zoom=[];draw()};
-$('idle').onchange=e=>{hideIdle=e.target.checked;draw()};
-function setMode(m){mode=m;zoom=[];for(const [id,v] of [['vflame','flame'],['vice','icicle'],['vinv','inverted']])$(id).classList.toggle('on',v===m);draw()}
+function draw(){drawFlame();const {cnt,tot}=selected();drawTimeline();drawTable(cnt,tot);drawDetail(cnt,tot);
+ $('q').value=S.q;$('idle').checked=S.idle;$('bymod').checked=S.mod;$('task').value=S.task;
+ for(const [id,v] of [['vflame','flame'],['vice','icicle'],['vinv','inverted']])$(id).classList.toggle('on',v===S.mode);save()}
+function select(f){S.sel=f;draw()}
+$('q').oninput=e=>{setQuery(e.target.value);draw()};
+$('task').onchange=e=>{S.task=+e.target.value;S.zoom=[];draw()};
+$('idle').onchange=e=>{S.idle=e.target.checked;draw()};
+$('bymod').onchange=e=>{const name=S.sel>=0?fname(S.sel):null;S.mod=e.target.checked;S.zoom=[];
+ S.sel=name?(S.mod?modFrame(F.findIndex(f=>f[0]===name)):-1):-1;draw()};
+const setMode=m=>{S.mode=m;S.zoom=[];draw()};
 $('vflame').onclick=()=>setMode('flame');$('vice').onclick=()=>setMode('icicle');$('vinv').onclick=()=>setMode('inverted');
-function reset(){range=null;zoom=[];sel=-1;query=null;$('q').value='';draw()}
-$('reset').onclick=reset;
-addEventListener('keydown',e=>{if(e.key==='/'&&document.activeElement!==$('q')){e.preventDefault();$('q').focus()}
- else if(e.key==='Escape'){if(document.activeElement===$('q'))$('q').blur();reset()}});
-addEventListener('resize',draw);
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change',draw);
-// Start on the hottest function, so every panel has something to say.
-(function(){const {cnt}=selected();const self=new Float64Array(D.frames.length);
+$('helpbtn').onclick=()=>$('help').classList.toggle('on');
+function reset(){S.range=null;S.zoom=[];setQuery('');draw()}
+$('reset').onclick=()=>{reset()};
+addEventListener('keydown',e=>{if(e.target===$('q')){if(e.key==='Escape'){$('q').blur();setQuery('');draw()}return}
+ if(e.key==='/'){e.preventDefault();$('q').focus()}else if(e.key==='Escape'){S.zoom.length?S.zoom.pop():reset();draw()}
+ else if(e.key==='m'){$('bymod').click()}else if(e.key==='i'){setMode(S.mode==='inverted'?'flame':'inverted')}
+ else if(e.key==='?'){$('help').classList.toggle('on')}});
+addEventListener('resize',draw);matchMedia('(prefers-color-scheme: dark)').addEventListener('change',draw);
+if(!load()){const {cnt}=selected();const self=new Float64Array(F.length);
  for(let s=0;s<cnt.length;s++){if(!cnt[s])continue;const st=D.stacks[s];self[st[st.length-1]]+=cnt[s]}
- let best=-1,bv=0;self.forEach((v,f)=>{if(v>bv&&D.frames[f][1]!=='idle'&&D.frames[f][1]!=='task'){bv=v;best=f}});sel=best})();
+ let best=-1,bv=0;self.forEach((v,f)=>{if(v>bv&&F[f][1]!=='idle'&&F[f][1]!=='task'){bv=v;best=f}});S.sel=best}
 draw();
 </script></body></html>
 """
@@ -1990,8 +2080,85 @@ def display_names(names, nm):
     return out
 
 
+def function_code(prof, res, samples, exe, nm, mapfile=None, objdir=".",
+                  most=60, cap=700):
+    """{function: {"ins": [[offset, instruction, samples, source line]]}} for
+    the program's hottest functions: its own instructions, from objdump on
+    the executable, and the samples that landed on each.  Source lines come
+    from the objects' DWARF when they were built with -g."""
+    if not exe or ".text" not in res.sorted_syms:
+        return {}
+    addrs, rows = res.sorted_syms[".text"]
+    if not addrs:
+        return {}
+    per = defaultdict(lambda: defaultdict(int))
+    for pc, _sr, _fmt, _task, _t in samples:
+        hunk, off = res.link_time(pc)
+        if hunk is None or hunk >= len(res.sections) or res.sections[hunk] != ".text":
+            continue
+        i = bisect.bisect_right(addrs, off) - 1
+        if i < 0:
+            continue
+        end = addrs[i + 1] if i + 1 < len(addrs) else addrs[i] + 0x10000
+        per[(rows[i][1], addrs[i], end)][off] += 1
+    total = sum(sum(v.values()) for v in per.values()) or 1
+    hot = sorted(per.items(), key=lambda kv: -sum(kv[1].values()))[:most]
+    objdump = re.sub(r"nm$", "objdump", nm)
+
+    # Source lines: the object each instruction came from, and its DWARF.
+    contribs = [c for c in parse_map(mapfile) if c[0] == ".text" and c[3] > 0] \
+        if mapfile else []
+    contribs.sort(key=lambda c: c[2])
+    cstart = [c[2] for c in contribs]
+    dcache = {}
+
+    def src_line(off):
+        i = bisect.bisect_right(cstart, off) - 1
+        if i < 0:
+            return ""
+        _sec, only, addr, size, obj = contribs[i]
+        if off >= addr + size or re.match(r"^.*\.a\(.*\)$", obj):
+            return ""
+        path = resolve_object(objdir, obj)
+        if path is None:
+            return ""
+        if path not in dcache:
+            dcache[path] = dwarf_lines(objdump, path)
+        got = line_at(dcache[path], ".text" + ("." + only if only else ""), off - addr)
+        return got or ""
+
+    out = {}
+    insn = re.compile(r"^\s*([0-9a-f]+):\s+(?:[0-9a-f]{4} )+\s*(.*)$")
+    for (name, start, end), offs in hot:
+        if sum(offs.values()) * 1000 < total:          # under 0.1%: not worth a view
+            continue
+        try:
+            text = subprocess.run([objdump, "-d", "--start-address=0x%x" % start,
+                                   "--stop-address=0x%x" % end, exe],
+                                  capture_output=True, text=True, check=False).stdout
+        except OSError:
+            return out
+        ins = []
+        for line in text.splitlines():
+            m = insn.match(line)
+            if m:
+                off = int(m.group(1), 16)
+                ins.append([off, re.sub(r"\s+", " ", m.group(2)).strip(), offs.get(off, 0)])
+        if not ins:
+            continue
+        trunc = False
+        if len(ins) > cap:                  # keep the window around the hottest
+            k = max(range(len(ins)), key=lambda j: ins[j][2])
+            lo = max(0, min(k - cap // 2, len(ins) - cap))
+            ins = ins[lo:lo + cap]
+            trunc = True
+        out[name] = {"ins": [["%x" % o, t, n, src_line(o) if contribs else ""]
+                             for o, t, n in ins], "trunc": trunc}
+    return out
+
+
 def write_html(path, prof, res, samples, times, title, subtitle,
-               nm="m68k-amigaos-nm"):
+               nm="m68k-amigaos-nm", exe=None, mapfile=None, objdir="."):
     """The interactive viewer: one self-contained page.  The samples go in
     as a frame table, the unique stacks, and one stack index and one time
     per sample, so the page can re-aggregate any time range or filter."""
@@ -2017,10 +2184,13 @@ def write_html(path, prof, res, samples, times, title, subtitle,
             stacks.append(list(st))
         samp.append(k)
         tms.append(round(prof.us(times[i]) / 1000.0, 2) if times else i)
-    shown = display_names([f[0] for f in frames if f[1] != "task"], nm)
+    code = function_code(prof, res, samples, exe, nm, mapfile, objdir)
+    shown = display_names(list({f[0] for f in frames if f[1] != "task"} | set(code)), nm)
     for f in frames:
         f[0] = shown.get(f[0], f[0])
+    code = {shown.get(k, k): v for k, v in code.items()}
     data = {"frames": frames, "stacks": stacks, "samp": samp, "time": tms,
+            "code": code, "stacked": bool(prof.stacks),
             "kinds": [[k, n] for k, n, _l, _d in GRAPH_KINDS],
             "rate": prof.rate, "note": note}
     light = "".join("--k-%s:%s;--t-%s:#191919;" % (k, l, k)
@@ -2268,7 +2438,8 @@ def main():
     exe_unresolved = set()
     symtab = (build_symbol_table(args.nm, args.mapfile, args.objdir,
                                  exe_unresolved)
-              if args.mapfile else {})
+              if args.mapfile else
+              exe_symbols(args.nm, args.exe) if args.exe else {})
     libspecs = [parse_lib_spec(spec) for spec in args.lib]
     res = Resolver(prof, args.exe, symtab, libspecs, args.nm)
 
@@ -2649,7 +2820,8 @@ def main():
             print()
             print("wrote %s, %d frames.  Open it in a browser." % (args.svg, n))
         if args.html:
-            write_html(args.html, prof, res, samples, times, title, sub, args.nm)
+            write_html(args.html, prof, res, samples, times, title, sub, args.nm,
+                       args.exe, args.mapfile, args.objdir)
             print()
             print("wrote %s.  Open it in a browser: click a frame to zoom, "
                   "search with the box." % args.html)

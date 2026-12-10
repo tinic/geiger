@@ -294,6 +294,27 @@ const char *f;
 }
 
 
+/* Code in no module Geiger knows of: name the task it ran in, which is
+   usually enough to say whose it is ("? in brcm-emmc unit 1"). */
+static const char *unattributed_in(ULONG task)
+{
+static char             buf[40];
+const struct ProfTask  *t;
+ULONG                   n, k;
+
+    t = prof_task_table(&n);
+    for (k = 0UL; k < n; k++)
+    {
+        if (t[k].pt_Task == task)
+        {
+            (VOID)sniprintf(buf, sizeof(buf), "? in %s", t[k].pt_Name);
+            return(buf);
+        }
+    }
+    return("(unattributed)");
+}
+
+
 /* -------------------------------------------------------------- the report -- */
 
 #define MAX_BUCKETS 512
@@ -351,7 +372,7 @@ LONG  shown;
         /* Exec's idle loop is a STOP #$2000, so an interrupt that arrives
            while nothing is ready saves exactly SR $2000. */
         bump(s[i].ps_SR == 0x2000U ? "(idle)"
-             : r != NULL ? r->pr_Name : "(unattributed)", 1UL);
+             : r != NULL ? r->pr_Name : unattributed_in(s[i].ps_Task), 1UL);
     }
 
     say("");

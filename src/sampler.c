@@ -19,6 +19,7 @@
 #include <exec/execbase.h>
 #include <exec/interrupts.h>
 #include <exec/memory.h>
+#include <exec/resident.h>
 #include <exec/nodes.h>
 #include <exec/lists.h>
 #include <dos/dos.h>
@@ -669,6 +670,42 @@ struct Node *n;
     }
 }
 
+/*
+ * Every module in ROM, Kickstart's and an accelerator's alike, announces
+ * itself with a resident tag, and the tag says where the module ends: the
+ * range [rt_MatchTag, rt_EndSkip) is the module's own extent, measured rather
+ * than bracketed by its entry points.  That names code no jump table points
+ * near, a device's polling loop or a library's private routines, by module.
+ * ExecBase->ResModules is an array of tag pointers; an entry with bit 31 set
+ * continues the array at that address.
+ */
+static VOID prof_scan_residents(VOID)
+{
+struct ExecBase *eb = (struct ExecBase *)SysBase;
+ULONG           *p  = (ULONG *)eb->ResModules;
+ULONG            n  = 0UL;
+
+    while (p != NULL && *p != 0UL && n < 1024UL)
+    {
+    struct Resident *r;
+
+        if ((*p & 0x80000000UL) != 0UL)
+        {
+            p = (ULONG *)(*p & 0x7FFFFFFFUL);
+            continue;
+        }
+        r = (struct Resident *)*p++;
+        n++;
+        if (r->rt_MatchWord != RTC_MATCHWORD || r->rt_MatchTag != r ||
+            (ULONG)r->rt_EndSkip <= (ULONG)r)
+        {
+            continue;
+        }
+        prof_add_range((ULONG)r, (ULONG)r->rt_EndSkip, PRK_RESIDENT, 0U,
+                       r->rt_Name != NULL ? (const char *)r->rt_Name : "resident");
+    }
+}
+
 static VOID prof_scan_libs(VOID)
 {
 struct ExecBase *eb = (struct ExecBase *)SysBase;
@@ -680,6 +717,7 @@ struct ExecBase *eb = (struct ExecBase *)SysBase;
     prof_scan_list(&eb->LibList,      NT_LIBRARY);
     prof_scan_list(&eb->DeviceList,   NT_DEVICE);
     prof_scan_list(&eb->ResourceList, NT_RESOURCE);
+    prof_scan_residents();
     Permit();
 }
 
@@ -1464,7 +1502,7 @@ int              pass;
        the way the tables above are sized: almost no library carries the tag,
        and the ones that do have a handful of hunks each.  1.5 KB. */
     prof_maxlibsegs = 128UL;
-    prof_maxranges  = nlib * 2UL + prof_maxlibsegs + 128UL;
+    prof_maxranges  = nlib * 2UL + prof_maxlibsegs + 128UL + 256UL;  /* residents */
 
     prof_libs   = (struct ProfLib *)AllocMem(prof_maxlibs * (ULONG)sizeof(struct ProfLib), MEMF_ANY | MEMF_CLEAR);
     prof_lvos   = (struct ProfLVO *)AllocMem(prof_maxlvos * (ULONG)sizeof(struct ProfLVO), MEMF_ANY | MEMF_CLEAR);
