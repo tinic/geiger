@@ -1200,6 +1200,306 @@ def write_folded(path, folded):
 
 
 
+
+
+# ------------------------------------------------- DWARF line tables -------
+#
+# binutils' Amiga object backend does not apply the DWARF it carries, so
+# addr2line and objdump -l find no lines in an m68k-amigaos object compiled
+# with -g.  The line table is there, though, and an Amiga object keeps its
+# relocation addends in place: a DW_LNE_set_address operand already holds the
+# offset into the section it is relocated against.  objdump -r says which
+# section that is, which is what tells the sequences of -ffunction-sections
+# apart.  So the table is decoded here, DWARF 2 to 5, 32-bit, big-endian.
+
+def _uleb(b, p):
+    v = s = 0
+    while True:
+        x = b[p]
+        p += 1
+        v |= (x & 0x7F) << s
+        s += 7
+        if not x & 0x80:
+            return v, p
+
+
+def _sleb(b, p):
+    v = s = 0
+    while True:
+        x = b[p]
+        p += 1
+        v |= (x & 0x7F) << s
+        s += 7
+        if not x & 0x80:
+            if x & 0x40:
+                v -= 1 << s
+            return v, p
+
+
+def _cstr(b, p):
+    e = b.index(b"\0", p)
+    return b[p:e].decode("latin-1"), e + 1
+
+
+def object_sections(objdump, path):
+    """{name: (file offset, size)} from objdump -h."""
+    out = {}
+    text = subprocess.run([objdump, "-h", path], capture_output=True,
+                          text=True, check=False).stdout
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) >= 7 and f[0].isdigit():
+            out[f[1]] = (int(f[5], 16), int(f[2], 16))
+    return out
+
+
+def line_relocs(objdump, path):
+    """{offset in .debug_line: target section} from objdump -r."""
+    out = {}
+    text = subprocess.run([objdump, "-r", "-j", ".debug_line", path],
+                          capture_output=True, text=True, check=False).stdout
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) == 3 and re.match(r"^[0-9a-fA-F]+$", f[0]):
+            out[int(f[0], 16)] = re.sub(r"\+0x[0-9a-fA-F]+$", "", f[2])
+    return out
+
+
+def dwarf_lines(objdump, path):
+    """{section: sorted [(offset, file, line)]} for one object, or {}."""
+    secs = object_sections(objdump, path)
+    if ".debug_line" not in secs:
+        return {}
+    with open(path, "rb") as fh:
+        blob = fh.read()
+
+    def section(name):
+        if name not in secs:
+            return b""
+        off, size = secs[name]
+        return blob[off:off + size]
+
+    dl, lstr, dstr = section(".debug_line"), section(".debug_line_str"), \
+        section(".debug_str")
+    relocs = line_relocs(objdump, path)
+    rows = defaultdict(list)
+    p = 0
+    while p + 4 <= len(dl):
+        unit_len = struct.unpack_from(">L", dl, p)[0]
+        if unit_len == 0xFFFFFFFF:
+            break                           # 64-bit DWARF: not on this target
+        end = p + 4 + unit_len
+        ver = struct.unpack_from(">H", dl, p + 4)[0]
+        q = p + 6
+        if ver >= 5:
+            q += 2                          # address_size, seg_selector_size
+        hlen = struct.unpack_from(">L", dl, q)[0]
+        q += 4
+        prog = q + hlen
+        min_inst = dl[q]
+        q += 1
+        if ver >= 4:
+            q += 1                          # maximum_operations_per_instruction
+        q += 1                              # default_is_stmt
+        line_base = struct.unpack_from(">b", dl, q)[0]
+        line_range = dl[q + 1]
+        op_base = dl[q + 2]
+        q += 3
+        std_len = list(dl[q:q + op_base - 1])
+        q += op_base - 1
+
+        dirs, files = [], []
+        if ver < 5:
+            while dl[q]:
+                d, q = _cstr(dl, q)
+                dirs.append(d)
+            q += 1
+            while dl[q]:
+                n, q = _cstr(dl, q)
+                di, q = _uleb(dl, q)
+                _m, q = _uleb(dl, q)
+                _l, q = _uleb(dl, q)
+                d = dirs[di - 1] if 0 < di <= len(dirs) else ""
+                files.append(os.path.join(d, n) if d and not n.startswith("/") else n)
+            files.insert(0, "?")            # 1-based before version 5
+        else:
+            def entries(q):
+                nfmt = dl[q]
+                q += 1
+                fmt = []
+                for _ in range(nfmt):
+                    ct, q = _uleb(dl, q)
+                    form, q = _uleb(dl, q)
+                    fmt.append((ct, form))
+                count, q = _uleb(dl, q)
+                out = []
+                for _ in range(count):
+                    e = {}
+                    for ct, form in fmt:
+                        if form == 0x08:                    # string
+                            v, q = _cstr(dl, q)
+                        elif form in (0x1F, 0x0E):          # line_strp, strp
+                            o = struct.unpack_from(">L", dl, q)[0]
+                            q += 4
+                            src = lstr if form == 0x1F else dstr
+                            v = _cstr(src, o)[0] if o < len(src) else "?"
+                        elif form == 0x0F:                  # udata
+                            v, q = _uleb(dl, q)
+                        elif form in (0x0B, 0x05, 0x06, 0x07, 0x1E):
+                            n = {0x0B: 1, 0x05: 2, 0x06: 4, 0x07: 8, 0x1E: 16}[form]
+                            v = int.from_bytes(dl[q:q + n], "big")
+                            q += n
+                        elif form == 0x09:                  # block
+                            n, q = _uleb(dl, q)
+                            v = None
+                            q += n
+                        else:
+                            return out, None                # unknown form
+                        e[ct] = v
+                    out.append(e)
+                return out, q
+
+            dents, q = entries(q)
+            if q is None:
+                p = end
+                continue
+            fents, q = entries(q)
+            if q is None:
+                p = end
+                continue
+            dirs = [e.get(1, "") for e in dents]
+            for e in fents:
+                n = e.get(1, "?")
+                di = e.get(2, 0)
+                d = dirs[di] if isinstance(di, int) and di < len(dirs) else ""
+                files.append(os.path.join(d, n) if d and not n.startswith("/") else n)
+
+        # The line program.
+        q = prog
+        addr, fileno, line, sec = 0, 1, 1, ".text"
+        while q < end:
+            op = dl[q]
+            q += 1
+            if op >= op_base:
+                adj = op - op_base
+                addr += (adj // line_range) * min_inst
+                line += line_base + adj % line_range
+                rows[sec].append((addr, fileno, line))
+            elif op == 0:
+                ln, q = _uleb(dl, q)
+                sub = dl[q]
+                if sub == 1:                                # end_sequence
+                    addr, fileno, line = 0, 1, 1
+                elif sub == 2:                              # set_address
+                    addr = struct.unpack_from(">L", dl, q + 1)[0]
+                    sec = relocs.get(q + 1, ".text")
+                q += ln
+            elif op == 1:
+                rows[sec].append((addr, fileno, line))
+            elif op == 2:
+                v, q = _uleb(dl, q)
+                addr += v * min_inst
+            elif op == 3:
+                v, q = _sleb(dl, q)
+                line += v
+            elif op == 4:
+                fileno, q = _uleb(dl, q)
+            elif op == 8:
+                addr += ((255 - op_base) // line_range) * min_inst
+            elif op == 9:
+                addr += struct.unpack_from(">H", dl, q)[0]
+                q += 2
+            else:                                           # operands we skip
+                for _ in range(std_len[op - 1] if op - 1 < len(std_len) else 0):
+                    _v, q = _uleb(dl, q)
+        p = end
+        # Resolve file numbers against this unit's table now: the next unit
+        # has its own.
+        for s_ in rows:
+            rows[s_] = [(a, files[f] if isinstance(f, int) and f < len(files) else f, l)
+                        if isinstance(f, int) else (a, f, l) for a, f, l in rows[s_]]
+
+    for s_ in rows:
+        rows[s_].sort()
+    return dict(rows)
+
+
+def line_at(table, sec, off):
+    rows = table.get(sec)
+    if not rows:
+        return None
+    i = bisect.bisect_right(rows, (off, chr(0x10FFFF), 1 << 30)) - 1
+    if i < 0:
+        return None
+    _a, f, l = rows[i]
+    return "%s:%d" % (f, l)
+
+# ----------------------------------------------------------- source lines --
+
+def report_lines(prof, res, samples, mapfile, objdir, nm, top):
+    """The hottest source lines of the program, from addr2line on its objects.
+
+    The map says which object each sample's .text came from and where, so the
+    offset inside that object is exact; the object's own DWARF line table,
+    when it was compiled with -g, turns that into file:line.
+    """
+    objdump = re.sub(r"nm$", "objdump", nm)
+    contribs = [c for c in parse_map(mapfile) if c[0] == ".text" and c[3] > 0]
+    contribs.sort(key=lambda c: c[2])
+    starts = [c[2] for c in contribs]
+
+    wanted = defaultdict(lambda: defaultdict(int))      # (obj, sec) -> {off: n}
+    names = {}
+    total = 0
+    for pc, sr, _fmt, _task, _t in samples:
+        hunk, off = res.link_time(pc)
+        if hunk is None or hunk >= len(res.sections) or res.sections[hunk] != ".text":
+            continue
+        i = bisect.bisect_right(starts, off) - 1
+        if i < 0:
+            continue
+        _sec, only, addr, size, obj = contribs[i]
+        if off >= addr + size or re.match(r"^.*\.a\(.*\)$", obj):
+            continue
+        path = resolve_object(objdir, obj)
+        if path is None:
+            continue
+        key = (path, ".text" + ("." + only if only else ""))
+        wanted[key][off - addr] += 1
+        names[(key, off - addr)] = res.resolve(pc)[0]
+        total += 1
+
+    lines = defaultdict(int)
+    funcs = {}
+    unknown = 0
+    cache = {}
+    for (path, sec), offs in wanted.items():
+        if path not in cache:
+            cache[path] = dwarf_lines(objdump, path)
+        table = cache[path]
+        for k, n in offs.items():
+            where = line_at(table, sec, k)
+            if where is None:
+                unknown += n
+                continue
+            lines[where] += n
+            funcs.setdefault(where, names[((path, sec), k)])
+
+    print()
+    print("hottest source lines of the program, %d samples in it" % total)
+    print("-" * 80)
+    if not lines:
+        print("  no line information: compile the program with -g (the hunk")
+        print("  executable may still be stripped; the objects are what is read)")
+    for where, n in sorted(lines.items(), key=lambda kv: -kv[1])[:top]:
+        short = where if len(where) <= 50 else "\u2026" + where[-49:]
+        print("  %-50s %-16s %6d %5.1f%%" % (short, funcs[where][:16], n,
+                                           100.0 * n / max(1, total)))
+    if unknown and lines:
+        print("  %-50s %-16s %6d %5.1f%%" % ("(no line information)", "",
+                                           unknown, 100.0 * unknown / max(1, total)))
+    print("-" * 80)
+
 # ---------------------------------------------------------------- graphs --
 #
 # Flame graphs with nothing but the standard library: --svg writes a static
@@ -1719,6 +2019,9 @@ def main():
                                      "flamegraph.pl, inferno)")
     ap.add_argument("--trace", help="write Chrome Trace Event JSON here "
                                     "(Perfetto, speedscope)")
+    ap.add_argument("--lines", type=int, nargs="?", const=20, metavar="N",
+                    help="rank the program's hottest source lines (needs the "
+                         "objects built with -g, and --map/--objdir)")
     ap.add_argument("--svg", help="write a flame graph here, a static SVG")
     ap.add_argument("--html", help="write a flame graph here, one self-contained "
                                    "page with zoom, search and a table")
@@ -2102,6 +2405,12 @@ def main():
         print("wrote %s, %d unique stacks.  Drop it on speedscope.app, or"
               % (args.folded, len(folded)))
         print("  flamegraph.pl %s > %s.svg" % (args.folded, args.folded))
+
+    if args.lines:
+        if not args.mapfile:
+            die("--lines needs --map and --objdir")
+        report_lines(prof, res, samples, args.mapfile, args.objdir, args.nm,
+                     args.lines)
 
     if args.svg or args.html:
         stacks = graph_stacks(prof, res, samples)
