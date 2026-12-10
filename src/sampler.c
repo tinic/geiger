@@ -20,6 +20,7 @@
 #include <exec/interrupts.h>
 #include <exec/memory.h>
 #include <exec/resident.h>
+#include <exec/semaphores.h>
 #include <exec/nodes.h>
 #include <exec/lists.h>
 #include <dos/dos.h>
@@ -1036,6 +1037,64 @@ static VOID prof_audio_stop(ULONG ch)
 
 /* ------------------------------------------------- install and validate --- */
 
+/*
+ * ONE SAMPLER AT A TIME, MACHINE-WIDE.
+ *
+ * Two of them would both interpose on the level-4 autovector, each chaining
+ * to the one it found.  If the first stopped first it would restore
+ * Kickstart's vector and drop the second; the second, stopping, would then
+ * restore the FIRST one's vector, code that has been unloaded, and the next
+ * level-4 interrupt would run freed memory.  A public semaphore marks a
+ * running sampler and a second prof_start() refuses.
+ */
+#define PROF_SEM_NAME "Geiger sampler"
+
+static struct SignalSemaphore *prof_sem;
+
+static BOOL prof_claim_machine(VOID)
+{
+struct SignalSemaphore *s;
+BOOL                    taken;
+
+    s = (struct SignalSemaphore *)AllocMem(sizeof(*s) + sizeof(PROF_SEM_NAME),
+                                           MEMF_PUBLIC | MEMF_CLEAR);
+    if (s == NULL)
+    {
+        prof_err = "no memory";
+        return(FALSE);
+    }
+    CopyMem((APTR)PROF_SEM_NAME, (APTR)(s + 1), sizeof(PROF_SEM_NAME));
+    s->ss_Link.ln_Name = (char *)(s + 1);
+    s->ss_Link.ln_Pri  = 0;
+
+    Forbid();
+    taken = (BOOL)(FindSemaphore((STRPTR)PROF_SEM_NAME) != NULL);
+    if (!taken)
+    {
+        AddSemaphore(s);
+    }
+    Permit();
+
+    if (taken)
+    {
+        FreeMem(s, sizeof(*s) + sizeof(PROF_SEM_NAME));
+        prof_err = "another Geiger is already sampling this machine";
+        return(FALSE);
+    }
+    prof_sem = s;
+    return(TRUE);
+}
+
+static VOID prof_release_machine(VOID)
+{
+    if (prof_sem != NULL)
+    {
+        RemSemaphore(prof_sem);
+        FreeMem(prof_sem, sizeof(*prof_sem) + sizeof(PROF_SEM_NAME));
+        prof_sem = NULL;
+    }
+}
+
 static VOID prof_install_vector(VOID)
 {
     /* Autovector for level 4 is exception vector 24+4. */
@@ -1056,6 +1115,16 @@ static VOID prof_remove_vector(VOID)
         return;
     }
     Disable();
+    /* Something else took the vector after we did and chains to us.  Putting
+       the original back drops it from the chain, which it survives; leaving
+       ours in place would leave it jumping into this program's code after
+       it has been unloaded, which nothing survives.  So restore, and say so. */
+    if (*prof_slot != (ULONG)prof_vector && prof_conf[0] == '\0')
+    {
+        prof_fmt(prof_conf, (ULONG)sizeof(prof_conf),
+                 "the level-4 vector was replaced during the run ($%08lx);"
+                 " Kickstart's was put back", (unsigned long)*prof_slot);
+    }
     *prof_slot = prof_chain;
     Enable();
     CacheClearU();
@@ -1539,7 +1608,30 @@ static VOID prof_free_stacks(VOID)
     }
 }
 
+static BOOL prof_start_claimed(ULONG max_samples, ULONG rate_hz, ULONG channel);
+
+/* The machine is claimed for the whole run, and given back on every path
+   that does not end with sampling running. */
 BOOL prof_start(ULONG max_samples, ULONG rate_hz, ULONG channel)
+{
+    if (prof_running)
+    {
+        prof_err = "already running";
+        return(FALSE);
+    }
+    if (!prof_claim_machine())
+    {
+        return(FALSE);
+    }
+    if (!prof_start_claimed(max_samples, rate_hz, channel))
+    {
+        prof_release_machine();
+        return(FALSE);
+    }
+    return(TRUE);
+}
+
+static BOOL prof_start_claimed(ULONG max_samples, ULONG rate_hz, ULONG channel)
 {
 struct ExecBase *eb = (struct ExecBase *)SysBase;
 ULONG            ch, first, last, avail, cap;
@@ -1550,6 +1642,7 @@ BOOL             claimed = FALSE;
         prof_err = "already running";
         return(FALSE);
     }
+
 
     prof_err     = "";
     prof_conf[0] = '\0';
@@ -1790,6 +1883,7 @@ VOID prof_stop(VOID)
 
     prof_audio_stop(prof_ch);
     prof_watchdog_stop();
+    prof_release_machine();
 
     /* Again, now that the program under test has opened everything it needed:
        a library loaded from disk mid-run is not on Exec's list at start. */
