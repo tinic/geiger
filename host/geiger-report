@@ -50,6 +50,7 @@ import bisect
 import json
 import os
 import re
+import shlex
 import struct
 import subprocess
 import sys
@@ -442,7 +443,7 @@ def nm_symbols(nm, path, member=None):
         raw = subprocess.run([nm, "--defined-only", path],
                              capture_output=True, text=True, check=False)
     except FileNotFoundError:
-        die("cannot run %s" % nm)
+        die("cannot run %s: put the m68k-amigaos toolchain's bin directory on PATH, or pass --nm /path/to/m68k-amigaos-nm" % nm)
 
     syms = []
     current = None
@@ -1145,14 +1146,19 @@ def gap_report(prof, times, res):
     threshold = 2 * nominal
 
     total = times[-1] - times[0]
-    missing = 0
     gaps = []
     for i in range(1, len(times)):
         step = times[i] - times[i - 1]
         if step > threshold:
-            missing += step - nominal
             gaps.append((step, i))
     gaps.sort(reverse=True)
+    # What was missed is the time the run took less the time its samples
+    # account for at the programmed rate.  Counting only steps over twice the
+    # period misses a source that is held up and then restarts its period
+    # from there: measured on an A3000 at 100 Hz, a 2.5 ms hold once a frame
+    # made every such step 1.25 periods, none counted, and 15% of the samples
+    # missing behind "0.0% unsampled".
+    missing = max(0, total - (len(times) - 1) * nominal)
 
     # The frame cross-check.  The vertical-blank server counted real video
     # frames; unwrapping the beam position counted the ones the samples went
@@ -2133,7 +2139,7 @@ def function_source(lines, counts, context=3, cap=400):
 
 
 def function_code(prof, res, samples, exe, nm, mapfile=None, objdir=".",
-                  most=60, cap=700, source=True):
+                  most=60, cap=700, source=True, only=None):
     """{function: {"ins": [[offset, instruction, samples, source line]]}} for
     the program's hottest functions: its own instructions, from objdump on
     the executable, and the samples that landed on each.  Source lines come
@@ -2155,6 +2161,8 @@ def function_code(prof, res, samples, exe, nm, mapfile=None, objdir=".",
         per[(rows[i][1], addrs[i], end)][off] += 1
     total = sum(sum(v.values()) for v in per.values()) or 1
     hot = sorted(per.items(), key=lambda kv: -sum(kv[1].values()))[:most]
+    if only is not None:
+        hot = [kv for kv in per.items() if kv[0][0] == only]
     objdump = re.sub(r"nm$", "objdump", nm)
 
     # Source lines: the object each instruction came from, and its DWARF.
@@ -2182,7 +2190,7 @@ def function_code(prof, res, samples, exe, nm, mapfile=None, objdir=".",
     out = {}
     insn = re.compile(r"^\s*([0-9a-f]+):\s+(?:[0-9a-f]{4} )+\s*(.*)$")
     for (name, start, end), offs in hot:
-        if sum(offs.values()) * 1000 < total:          # under 0.1%: not worth a view
+        if only is None and sum(offs.values()) * 1000 < total:   # under 0.1%
             continue
         try:
             # As a 68060, the superset: FPU instructions decoded as the 68000
@@ -2516,10 +2524,462 @@ def report_callers(prof, res):
     print("-" * 80)
 
 
+# ---------------------------------------------------------------- agents --
+#
+# For a program reading the report rather than a person: --json is the whole
+# report as one document, --function one function in depth, --diff two runs
+# side by side in milliseconds, and --guide how to use all of it.  The text
+# report ends with the next commands worth running on THIS profile, so the
+# first run of the tool teaches the second.
+
+GUIDE = """\
+geiger-report --guide: how to read a Geiger profile, for people and agents
+
+THE LOOP
+  1. On the Amiga:  Geiger OUT=RAM:x.prof CALLSCAN=32 Program args
+     (CALLS=8 instead if the program has frame pointers; QUIET for no table)
+  2. Copy x.prof here, then:
+         geiger-report x.prof --exe Program --map Program.map --objdir build
+     The end of the report lists the next commands for THIS profile.
+  3. Drill in:   ... --function NAME       one function: callers, callees,
+                                            hot source lines, hot instructions
+  4. Change the code, profile again, compare:
+                 ... --diff before.prof    per function, in milliseconds
+  5. Everything as data:  ... --json -      (the text report goes to stderr)
+  Over time:     ... --timeline [N]        top functions in N slices of the
+                                            run: start-up against steady state
+  Phases:        ... --phase NAME          from a mark to the next; the header
+                                            lists the marks ("run", "end", and
+                                            any the program set with prof_mark)
+
+READ THESE FIRST, every time
+  exit code 2      the report REFUSED: profile and binaries do not match,
+                   symbols missing, or stale.  The reason is printed.  Never
+                   work around it with --allow-* unless you know why.
+  lines with !!    the profile is incomplete or suspect in that way.
+  unsampled N%     the time the samples do not account for at the programmed
+                   rate: interrupts masked, or the sampling source held up.
+                   Nothing in it is seen.  Above 25% the shares are shares
+                   of the visible part only.
+  idle N%          the CPU waited.  A run that mostly waited is a profile of
+                   the wait: look at the "busy" column, or profile longer.
+
+TERMS
+  self       samples IN the function itself.  What to optimise.
+  total      samples in it or anything it called (needs CALLS/CALLSCAN).
+  ms         samples x (covered run time / samples): wall time, absolute.
+             Compare runs in ms, not in shares: a share rises when
+             everything else gets faster.
+  module     the program, or the library/device/resource the code is in.
+  X/(after Y)   Kickstart code with no symbol, AFTER entry point Y: a place,
+                not the function Y.  Do not optimise Y for it.
+  UNRESOLVED    a static in an object that could not be found; fix --objdir.
+
+PITFALLS
+  - A ranking says what is hot, never that something is NOT hot.  Ask
+    --symbol NAME: it separates "0 samples" from "not in the symbol table".
+  - Samples under ~100 are noise (+-10%).  Profile longer or RATE= higher.
+  - PiStorm/Emu68: samples gather on the first instruction of each JIT block;
+    read hot instructions a block at a time, not one by one.
+  - CALLSCAN stacks can show an extra stale caller; CALLS stacks cannot, but
+    stop at the first function without a frame pointer.
+  - A static function without --map/--objdir is counted under the global
+    before it.  Keep the link map and the objects.
+  - Source lines need the objects compiled with -g (the executable need not).
+
+JSON (--json FILE, or - for stdout), schema "geiger-report/1"
+  run        rate_hz, samples, duration_s, ms_per_sample, stacks, cpu, phase
+  quality    unsampled_pct, idle_pct, supervisor_pct, unattributed_pct,
+             warnings [{code, text}]  (code is stable; text is for people)
+  functions  [{name, raw, module, kind, self, self_pct, self_ms,
+               total, total_pct, total_ms}]   total* only with stacks
+  modules, tasks   [{name, samples, pct, ms}]
+  callgraph  {name: {callers: [{name, samples}], callees: [...]}}, top only
+  function   --function's result, the same fields as its text
+  diff       --diff's result: [{name, module, base_ms, ms, delta_ms}]
+  timeline   --timeline's slices: [{start_s, end_s, samples, top: [...]}]
+  next       the suggested next commands, as argv lists
+  Warning codes: refused-*, overflow, lost-audio, rate-dip, odd-frame,
+  unsampled-high, lost-frames, beam-mismatch, idle-high, few-samples,
+  no-symbols, unattributed.
+
+EXIT CODES  0 ok   1 a self-test (--contain/--expect-stack) failed
+            2 refused, or nothing matched --function/--symbol
+"""
+
+
+class Notes:
+    """The warnings of one report, with stable codes for --json."""
+
+    def __init__(self):
+        self.items = []
+
+    def add(self, code, text):
+        self.items.append({"code": code, "text": text})
+
+
+NOTES = Notes()
+
+
+def _ms(n, ms_per):
+    return round(n * ms_per, 3)
+
+
+def analyze(prof, res, samples, times, gaps, nm, top=40):
+    """The report as data.  Self time for every function; total time,
+    callers and callees too when the profile carries call stacks."""
+    total = len(samples) or 1
+    span = prof.us(times[-1] - times[0]) / 1e6 if len(times) > 1 else 0.0
+    ms_per = (span * 1000.0 / total) if span > 0 else (
+        1000.0 / prof.rate if prof.rate else 0.0)
+
+    selfs, mods, tasks = defaultdict(int), defaultdict(int), defaultdict(int)
+    modof = {}
+    idle = sup = 0
+    for pc, sr, _fmt, task, _t in samples:
+        name, module, halted = res.resolve_sample(pc, sr)
+        selfs[name] += 1
+        modof.setdefault(name, module)
+        mods[module] += 1
+        tasks[prof.tasks.get(task, "$%08x" % task)] += 1
+        idle += 1 if halted else 0
+        sup += 1 if sr & 0x2000 else 0
+
+    totals = defaultdict(int)
+    callers = defaultdict(lambda: defaultdict(int))
+    callees = defaultdict(lambda: defaultdict(int))
+    if prof.stacks:
+        base = getattr(prof, "phase_start", 0)
+        for k, (pc, sr, _fmt, _task, _t) in enumerate(samples):
+            name, module, halted = res.resolve_sample(pc, sr)
+            chain = [] if halted else sample_chain(prof, res, base + k)
+            path = [res.resolve(w - 2) for w in reversed(chain)]
+            for fn, mod in path:
+                modof.setdefault(fn, mod)
+            names = [fn for fn, _m in path] + [name]
+            for fn in set(names):
+                totals[fn] += 1
+            for a, b in zip(names, names[1:]):
+                callees[a][b] += 1
+                callers[b][a] += 1
+
+    shown = display_names(list(set(selfs) | set(totals)), nm)
+    order = sorted(set(selfs) | set(totals),
+                   key=lambda n: (-selfs.get(n, 0), -totals.get(n, 0)))
+    funcs = []
+    for n in order:
+        row = {"name": shown.get(n, n), "raw": n, "module": modof.get(n, "?"),
+               "kind": frame_kind(n, modof.get(n, "")),
+               "self": selfs.get(n, 0),
+               "self_pct": round(100.0 * selfs.get(n, 0) / total, 2),
+               "self_ms": _ms(selfs.get(n, 0), ms_per)}
+        if prof.stacks:
+            row.update({"total": totals.get(n, 0),
+                        "total_pct": round(100.0 * totals.get(n, 0) / total, 2),
+                        "total_ms": _ms(totals.get(n, 0), ms_per)})
+        funcs.append(row)
+
+    def table(d):
+        return [{"name": k, "samples": v, "pct": round(100.0 * v / total, 2),
+                 "ms": _ms(v, ms_per)}
+                for k, v in sorted(d.items(), key=lambda kv: -kv[1])]
+
+    graph = {}
+    if prof.stacks:
+        hot = sorted(totals, key=lambda n: -totals[n])[:top]
+        for n in hot:
+            graph[shown.get(n, n)] = {
+                "callers": [{"name": shown.get(c, c), "samples": v}
+                            for c, v in sorted(callers[n].items(),
+                                               key=lambda kv: -kv[1])[:10]],
+                "callees": [{"name": shown.get(c, c), "samples": v}
+                            for c, v in sorted(callees[n].items(),
+                                               key=lambda kv: -kv[1])[:10]]}
+
+    unsampled = (100.0 * gaps["missing"] / gaps["total"]
+                 if gaps and gaps["total"] else 0.0)
+    unattr = mods.get("unattributed", 0)
+    if unsampled > 25.0:
+        NOTES.add("unsampled-high", "%.1f%% of the run was not sampled "
+                  "(interrupts masked)" % unsampled)
+    if idle * 2 > total:
+        NOTES.add("idle-high", "%.0f%% of samples are the CPU idle; the run "
+                  "mostly waited" % (100.0 * idle / total))
+    if total < 500:
+        NOTES.add("few-samples", "only %d samples; shares are +-%.0f%% or "
+                  "worse" % (total, 100.0 / max(1, total) ** 0.5))
+    if unattr * 20 > total:
+        NOTES.add("unattributed", "%.1f%% of samples in no known module"
+                  % (100.0 * unattr / total))
+
+    return {
+        "run": {"rate_hz": prof.rate, "samples": len(samples),
+                "stored": prof.stored, "duration_s": round(span, 4),
+                "ms_per_sample": round(ms_per, 4),
+                "stacks": ("frame-pointer" if prof.stacks and prof.stack_mode == 0
+                           else "scan" if prof.stacks else "none"),
+                "cpu": {"attnflags": prof.attnflags, "exec": prof.execver,
+                        "video": "NTSC" if prof.flags & NTSC else "PAL"}},
+        "quality": {"unsampled_pct": round(unsampled, 2),
+                    "idle_pct": round(100.0 * idle / total, 2),
+                    "supervisor_pct": round(100.0 * sup / total, 2),
+                    "unattributed_pct": round(100.0 * unattr / total, 2)},
+        "functions": funcs,
+        "modules": table(mods),
+        "tasks": table(tasks),
+        "callgraph": graph,
+        "_selfs": selfs, "_totals": totals, "_callers": callers,
+        "_callees": callees, "_shown": shown, "_ms_per": ms_per,
+    }
+
+
+def find_function(model, want):
+    """The one function `want` names: exact (with or without the compiler's
+    underscore) first, then a unique substring.  (row, candidates)."""
+    rows = model["functions"]
+    w = want.lower()
+    for r in rows:
+        if w in (r["name"].lower(), r["raw"].lower(), "_" + r["name"].lower()):
+            return r, []
+    subs = [r for r in rows if w in r["name"].lower()]
+    if len(subs) == 1:
+        return subs[0], []
+    return None, subs
+
+
+def report_function(prof, res, samples, model, want, args):
+    """--function NAME: one function in depth, as text and as data."""
+    row, cands = find_function(model, want)
+    print()
+    if row is None:
+        if cands:
+            print("function     %r matches %d functions; name one:" % (want, len(cands)))
+            for r in cands[:15]:
+                print("  %-44s %-24s %6d self" % (r["name"][:44], r["module"][:24], r["self"]))
+        else:
+            print("function     %r: no sampled function by that name." % want)
+            print("  It may have run under the sampling noise, or not be in the")
+            print("  symbol table at all: --symbol %s tells the two apart." % want)
+        return None, 2
+    raw = row["raw"]
+    shown = model["_shown"]
+    out = {"name": row["name"], "module": row["module"], "self": row["self"],
+           "self_ms": row["self_ms"], "self_pct": row["self_pct"]}
+    print("function     %s   (%s)" % (row["name"], row["module"]))
+    print("  self       %6d samples  %5.1f%%  %9.2f ms"
+          % (row["self"], row["self_pct"], row["self_ms"]))
+    if prof.stacks:
+        print("  total      %6d samples  %5.1f%%  %9.2f ms   (itself and what it calls)"
+              % (row["total"], row["total_pct"], row["total_ms"]))
+        out.update({"total": row["total"], "total_ms": row["total_ms"]})
+        for label, d in (("callers", model["_callers"][raw]),
+                         ("callees", model["_callees"][raw])):
+            items = sorted(d.items(), key=lambda kv: -kv[1])
+            out[label] = [{"name": shown.get(n, n), "samples": v,
+                           "ms": _ms(v, model["_ms_per"])} for n, v in items[:15]]
+            print("  %s%s" % (label, "" if items else "    none seen"))
+            for n, v in items[:10]:
+                print("    %-44s %6d  %9.2f ms" % (shown.get(n, n)[:44], v,
+                                                   v * model["_ms_per"]))
+    else:
+        print("  (no call stacks in this profile: re-run Geiger with CALLSCAN=32")
+        print("   or CALLS=8 for callers, callees and total time)")
+
+    code = function_code(prof, res, samples, args.exe, args.nm, args.mapfile,
+                         args.objdir, source=True, only=raw)
+    entry = code.get(raw)
+    if not entry:
+        if row["kind"] == "program":
+            print("  code       not available: pass --exe (and --map/--objdir")
+            print("             with -g objects for source lines)")
+        else:
+            print("  code       only the program's own code is disassembled")
+        return out, 0
+
+    ins = entry["ins"]
+    lines = defaultdict(int)
+    for _o, _t, n, w in ins:
+        if w:
+            lines[w] += n
+    text = {}
+    for f in entry.get("src", []):
+        for k, t in enumerate(f["text"]):
+            text["%s:%d" % (f["file"], f["first"] + k)] = t.strip()
+    if lines:
+        hot = sorted(lines.items(), key=lambda kv: -kv[1])[:10]
+        out["lines"] = [{"line": w, "samples": n, "text": text.get(w, "")}
+                        for w, n in hot]
+        print("  hottest source lines")
+        for w, n in hot:
+            print("    %-18s %6d %5.1f%%  %s" % (w[-18:], n, 100.0 * n / max(1, row["self"]),
+                                                 text.get(w, "")[:52]))
+    top_ins = sorted([i for i in ins if i[2]], key=lambda i: -i[2])[:10]
+    out["instructions"] = [{"offset": o, "insn": t, "samples": n, "line": w}
+                           for o, t, n, w in top_ins]
+    print("  hottest instructions (link-time offset in .text; on PiStorm/Emu68"
+          " a sample")
+    print("  sits on the FIRST instruction of the JIT block that ran, so read "
+          "a block,")
+    print("  up to the next branch, as one unit)")
+    for o, t, n, w in top_ins:
+        print("    %6s  %-34s %6d  %5.1f%%  %s"
+              % (o, t[:34], n, 100.0 * n / max(1, row["self"]), w))
+    print("  (--html shows the whole function with its source)")
+    return out, 0
+
+
+def report_timeline(prof, res, samples, times, n, nm):
+    """The run in n slices of wall time, each with its top functions."""
+    if len(times) < 2 or n < 1:
+        return []
+    t0, t1 = times[0], times[-1]
+    width = (t1 - t0) / float(n) or 1.0
+    slices = [defaultdict(int) for _ in range(n)]
+    for (pc, sr, _f, _task, _t), t in zip(samples, times):
+        k = min(n - 1, int((t - t0) / width))
+        slices[k][res.resolve_sample(pc, sr)[0]] += 1
+    shown = display_names(list({f for sl in slices for f in sl}), nm)
+    out = []
+    print()
+    print("timeline     %d slices of %.2f s; the top functions of each"
+          % (n, prof.us(width) / 1e6))
+    print("-" * 92)
+    for k, sl in enumerate(slices):
+        tot = sum(sl.values())
+        a = prof.us(k * width) / 1e6
+        top = sorted(sl.items(), key=lambda kv: -kv[1])[:3]
+        out.append({"start_s": round(a, 3), "end_s": round(a + prof.us(width) / 1e6, 3),
+                    "samples": tot,
+                    "top": [{"name": shown.get(f, f), "samples": c,
+                             "pct": round(100.0 * c / max(1, tot), 1)} for f, c in top]})
+        print("%7.2f s %6d  %s" % (a, tot, "   ".join(
+            "%s %.0f%%" % (shown.get(f, f)[:24], 100.0 * c / max(1, tot)) for f, c in top)))
+    print("-" * 92)
+    return out
+
+
+def diff_models(base, cur, top):
+    """Per function, base ms against this run's ms, biggest change first."""
+    b = {r["name"]: r for r in base["functions"]}
+    c = {r["name"]: r for r in cur["functions"]}
+    rows = []
+    for n in set(b) | set(c):
+        bm = b[n]["self_ms"] if n in b else 0.0
+        cm = c[n]["self_ms"] if n in c else 0.0
+        mod = (c.get(n) or b.get(n))["module"]
+        rows.append({"name": n, "module": mod, "base_ms": round(bm, 3),
+                     "ms": round(cm, 3), "delta_ms": round(cm - bm, 3)})
+    rows.sort(key=lambda r: (-abs(r["delta_ms"]), -r["ms"], r["name"]))
+    bd, cd = base["run"]["duration_s"], cur["run"]["duration_s"]
+    print()
+    print("diff         base %.3f s, this run %.3f s, %+.3f s"
+          % (bd, cd, cd - bd))
+    print("             self time per function; + is slower in this run")
+    print("%-40s %-18s %10s %10s %10s" % ("function", "module", "base ms",
+                                         "ms", "delta ms"))
+    print("-" * 92)
+    for r in rows[:top]:
+        print("%-40s %-18s %10.2f %10.2f %+10.2f"
+              % (r["name"][:40], r["module"][:18], r["base_ms"], r["ms"],
+                 r["delta_ms"]))
+    print("-" * 92)
+    noise = max(base["run"]["ms_per_sample"], cur["run"]["ms_per_sample"])
+    print("one sample is about %.2f ms; a change of a few samples is noise."
+          % noise)
+    return {"base_duration_s": bd, "duration_s": cd, "functions": rows}
+
+
+def next_steps(args, model, prof):
+    """The commands worth running next on this profile, as argv lists."""
+    base = ["geiger-report", args.profile]
+    for flag, val in (("--exe", args.exe), ("--map", args.mapfile),
+                      ("--nm", None if args.nm == "m68k-amigaos-nm" else args.nm),
+                      ("--phase", args.phase)):
+        if val:
+            base += [flag, val]
+    if args.mapfile or args.objdir != ".":
+        base += ["--objdir", args.objdir]
+    for spec in args.lib:
+        base += ["--lib", spec]
+    if args.allow_stale:
+        base.append("--allow-stale")
+    if args.allow_unresolved:
+        base.append("--allow-unresolved")
+
+    out = []
+    prog = [r for r in model["functions"] if r["kind"] == "program" and r["self"]]
+    if prog and not args.function:
+        out.append((base + ["--function", prog[0]["name"]],
+                    "the program's hottest function: callers, lines, instructions"))
+    elif not args.function and model["functions"]:
+        out.append((base + ["--function", model["functions"][0]["name"]],
+                    "the hottest function in depth"))
+    if args.mapfile and not args.lines:
+        out.append((base + ["--lines"], "the hottest source lines (-g objects)"))
+    if not args.mapfile and args.exe:
+        out.append((None, "link with -Wl,-Map=X.map and pass --map X.map --objdir "
+                          "<build dir>: static functions get names"))
+    if model["run"]["stacks"] == "none":
+        out.append((None, "re-run Geiger with CALLSCAN=32 (or CALLS=8 with frame "
+                          "pointers) for callers and total time"))
+    if not args.html:
+        out.append((base + ["--html", os.path.splitext(args.profile)[0] + ".html"],
+                    "the interactive page, for a person"))
+    if not args.timeline:
+        out.append((base + ["--timeline"], "the top functions over time: "
+                    "start-up against steady state"))
+    if not args.diff:
+        out.append((base + ["--diff", "BASE.prof"],
+                    "after a change: compare with the run before it, in ms"))
+    if not args.json:
+        out.append((base + ["--json", "-"], "all of this as JSON"))
+    return out, len(base)
+
+
+def print_next(steps, base_len):
+    """The same command line with one more option, and why.  --json carries
+    the full argv of each."""
+    if not steps:
+        return
+    print()
+    print("next: the same command with one of these added "
+          "(geiger-report --guide explains it all)")
+    for argv, why in steps:
+        if argv is None:
+            print("  * %s" % why)
+        else:
+            extra = " ".join(shlex.quote(a) for a in argv[base_len:])
+            print("  %-28s %s" % (extra, why))
+
+
+MODEL = {}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("profile")
+    ap.add_argument("profile", nargs="?")
+    ap.add_argument("--guide", action="store_true",
+                    help="how to read a profile and use this tool, for people "
+                         "and agents; start here")
+    ap.add_argument("--json", metavar="FILE",
+                    help="write the whole report as JSON (- for stdout; the "
+                         "text then goes to stderr).  --guide lists the fields")
+    ap.add_argument("--function", metavar="NAME",
+                    help="one function in depth: self and total time, callers, "
+                         "callees, hottest source lines and instructions")
+    ap.add_argument("--timeline", type=int, nargs="?", const=10, metavar="N",
+                    help="the run in N equal slices of time (default 10), "
+                         "with the top functions of each: start-up against "
+                         "steady state, phases, stalls")
+    ap.add_argument("--diff", metavar="BASE.prof",
+                    help="compare with an earlier profile, per function in ms")
+    ap.add_argument("--base-exe", help="--diff: the base run's executable "
+                                       "(default: --exe)")
+    ap.add_argument("--base-map", help="--diff: the base run's map "
+                                       "(default: --map)")
+    ap.add_argument("--base-objdir", help="--diff: the base run's objects "
+                                          "(default: --objdir)")
     ap.add_argument("--exe", help="the HUNK executable that was profiled")
     ap.add_argument("--map", dest="mapfile", help="its linker map")
     ap.add_argument("--objdir", default=".",
@@ -2567,8 +3027,43 @@ def main():
                          "calls itself>].  Repeatable.  Only works for a "
                          "library that told the profiler where its seglist "
                          "is; any other is still named by module.")
+    ap.epilog = ("New to Geiger?  geiger-report --guide explains the workflow, "
+                 "the terms, the pitfalls and the JSON fields.")
     args = ap.parse_args()
+    if args.guide:
+        sys.stdout.write(GUIDE)
+        return 0
+    if not args.profile:
+        ap.error("give a profile (start with: geiger-report --guide)")
 
+    real_stdout = sys.stdout
+    if args.json == "-":
+        sys.stdout = sys.stderr
+    try:
+        rc = report(args)
+    finally:
+        sys.stdout = real_stdout
+    if args.json:
+        doc = {"schema": "geiger-report/1",
+               "doc": "geiger-report --guide describes every field",
+               "profile": args.profile,
+               "status": "refused" if rc == 2 and not MODEL else
+                         ("ok" if rc == 0 else "failed"),
+               "exit_code": rc}
+        doc.update({k: v for k, v in MODEL.items() if not k.startswith("_")})
+        doc["quality"] = dict(doc.get("quality", {}), warnings=NOTES.items)
+        text = json.dumps(doc, indent=1, sort_keys=False)
+        if args.json == "-":
+            sys.stdout.write(text + "\n")
+        else:
+            with open(args.json, "w") as fh:
+                fh.write(text + "\n")
+            print("wrote %s, the report as JSON (fields: geiger-report --guide)"
+                  % args.json)
+    return rc
+
+
+def report(args):
     _NDK[0] = args.ndk
 
     prof = Geiger(args.profile)
@@ -2600,6 +3095,9 @@ def main():
           % (prof.rate, prof.level,
              "audio channel %d" % prof.channel if prof.channel < 4
              else "a CIA timer"))
+    print("marks        %s  (--phase NAME: the samples from that mark to the "
+          "next; a program marks phases with prof_mark())"
+          % (", ".join(m[1] for m in prof.marks) or "none"))
     print("samples      %d of %d (%s)"
           % (len(samples), prof.stored,
              args.phase if args.phase else "whole run"))
@@ -2609,17 +3107,21 @@ def main():
              "NTSC" if prof.flags & NTSC else "PAL"))
 
     if prof.flags & ODDFORMAT:
+        NOTES.add("odd-frame", "a frame was not format $0; the PCs are not trustworthy")
         print("!! a frame was not format $0, these PCs are NOT trustworthy")
     elif prof.flags & FMTVALID:
         print("frames       all format $0 (checked on the Amiga)")
     else:
         print("frames       68000, six-byte frame, no format word to check")
     if prof.flags & OVERFLOW:
+        NOTES.add("overflow", "the sample buffer filled; the tail of the run is missing")
         print("!! the sample buffer filled; the tail of the run is missing")
     if prof.flags & LOSTAUDIO:
+        NOTES.add("lost-audio", "the sampling source was interfered with")
         print("!! the sampling source was interfered with, see the Amiga's "
               "own output for which channel")
     if prof.flags & RATEDIP:
+        NOTES.add("rate-dip", "a half-second window ran well under the programmed rate")
         print("!! at least one half-second window ran well under the "
               "programmed rate")
 
@@ -2628,6 +3130,9 @@ def main():
     if not res.reloc_ok:
         print("!! refusing to rank: the segment table does not describe this "
               "executable")
+        print("!! --exe must be the exact file that ran, from the same build "
+              "as the profile.")
+        NOTES.add("refused-relocation", "the profile's hunks do not match --exe")
         return 2
 
     nsym = sum(len(v) for v in symtab.values())
@@ -2691,6 +3196,7 @@ def main():
               "same build.")
         if not args.allow_stale:
             print("!! Refusing. Pass --allow-stale to read it anyway.")
+            NOTES.add("refused-stale", "; ".join(stale))
             return 2
 
     # The same gate for the profiled program itself.  --lib resolving cleanly
@@ -2709,8 +3215,19 @@ def main():
               "pass --map,")
         print("!! or pass --lib for whichever seglist actually holds the code "
               "you mean.")
+        NOTES.add("no-symbols", "no symbols for the profiled program")
+        print("!! The usual command:")
+        print("!!   geiger-report %s --exe PROGRAM --map PROGRAM.map "
+              "--objdir BUILD_DIR" % args.profile)
+        print("!! where BUILD_DIR is the directory the link ran in (object "
+              "paths in the")
+        print("!! map are relative to it), and the toolchain's bin directory "
+              "is on PATH.")
+        print("!! --exe alone names the program's global functions.  "
+              "geiger-report --guide explains.")
         if not args.allow_unresolved:
             print("!! Refusing. Pass --allow-unresolved to read it anyway.")
+            NOTES.add("refused-no-symbols", "pass --exe/--map, or --allow-unresolved")
             return 2
 
     thin = [lib for lib in res.libsyms.values()
@@ -2729,6 +3246,7 @@ def main():
         print("!! it, rank from the map alone rather than trusting this.")
         if not args.allow_unresolved:
             print("!! Refusing. Pass --allow-unresolved to read it anyway.")
+            NOTES.add("refused-thin-symbols", "a library's symbols cover under 90% of .text")
             return 2
 
     problems = [("(executable)", exe_unresolved)]
@@ -2755,8 +3273,10 @@ def main():
               "are searched")
         print("!! too, so a miss means the tree was moved, or built "
               "elsewhere, or both.")
+        NOTES.add("unresolved-objects", "%d object(s) in the map were not found" % total)
         if not args.allow_unresolved:
             print("!! Refusing. Pass --allow-unresolved to read it anyway.")
+            NOTES.add("refused-unresolved", "fix --objdir, or --allow-unresolved")
             return 2
     print()
 
@@ -2847,8 +3367,8 @@ def main():
     gaps = gap_report(prof, times, res)
     if gaps and gaps["total"]:
         pct = 100.0 * gaps["missing"] / gaps["total"]
-        print("unsampled    %.1f%% of %.2f s, time with interrupts masked "
-              "(Disable(), or a level 5/6 handler)"
+        print("unsampled    %.1f%% of %.2f s, time the samples do not account "
+              "for (interrupts masked, or the sampling source held up)"
               % (pct, prof.us(gaps["total"]) / 1e6))
         for step, i in gaps["gaps"][:3]:
             a, _ = res.resolve(samples[i - 1][0])
@@ -2858,6 +3378,8 @@ def main():
         print("             %d video frames by the beam, %d by the vertical "
               "blank" % (gaps["seen_frames"], prof.frames))
         if gaps["lost_frames"] > 0:
+            NOTES.add("lost-frames", "a gap was longer than a video frame; "
+                      "unsampled is a floor")
             print("!! the vertical blank counted %d frames the samples did "
                   "not go through, at least one gap was longer than a whole "
                   "frame and the figure above is a floor, not a total"
@@ -2867,6 +3389,7 @@ def main():
             # the run, it means the beam position is being decoded wrongly
             # and every duration here is inflated.  It is how the hpos scaling
             # bug was found; leaving the check in is what stops it coming back.
+            NOTES.add("beam-mismatch", "timestamps decoded wrongly; durations inflated")
             print("!! the beam says %d frames and the vertical blank says %d "
                   "-- the timestamps are being decoded wrongly and every "
                   "duration above is inflated"
@@ -2876,6 +3399,9 @@ def main():
                   "every share below is a share of the part that was visible")
     print()
 
+    MODEL.update(analyze(prof, res, samples, times, gaps, args.nm))
+    MODEL["run"]["phase"] = args.phase or "whole run"
+
     if args.by_module:
         print("%-46s %8s %7s" % ("module", "samples", "share"))
         print("-" * 64)
@@ -2883,12 +3409,24 @@ def main():
             print("%-46s %8d %6.1f%%" % (module[:46], n, 100.0 * n / total))
         print()
 
-    if idle and busy:
+    focused = bool(args.function or args.diff)
+    if focused:
+        pass        # the answer asked for follows; the ranking is in --json
+    elif idle and busy:
         print("%-38s %-24s %7s %7s %7s"
               % ("function", "module", "samples", "share", "busy"))
     else:
         print("%-38s %-24s %7s %7s"
               % ("function", "module", "samples", "share"))
+    if not focused:
+        print_ranking(args, by_fn, idle, busy, total)
+
+    if getattr(prof, "calls", None):
+        report_callers(prof, res)
+    return finish(args, prof, res, samples, times, symtab, libspecs, by_mod, total)
+
+
+def print_ranking(args, by_fn, idle, busy, total):
     print("-" * 80)
     cum = 0
     ranked = sorted(by_fn.items(), key=lambda kv: -kv[1])
@@ -2922,9 +3460,8 @@ def main():
         print("Absence from this list is not absence from the profile; "
               "ask --symbol NAME.")
 
-    if getattr(prof, "calls", None):
-        report_callers(prof, res)
 
+def finish(args, prof, res, samples, times, symtab, libspecs, by_mod, total):
     unattr = by_mod.get("unattributed", 0)
     if unattr:
         print()
@@ -2972,6 +3509,40 @@ def main():
               "speedscope.app." % (args.trace, n))
 
     rc = 0
+    if args.timeline:
+        MODEL["timeline"] = report_timeline(prof, res, samples, times,
+                                            args.timeline, args.nm)
+
+    if args.function:
+        got, frc = report_function(prof, res, samples, MODEL, args.function, args)
+        if got is not None:
+            MODEL["function"] = got
+        rc = max(rc, frc)
+
+    if args.diff:
+        bprof = Geiger(args.diff)
+        bexe = args.base_exe or args.exe
+        bmap = args.base_map or args.mapfile
+        bobj = args.base_objdir or args.objdir
+        btab = (build_symbol_table(args.nm, bmap, bobj, set()) if bmap else
+                exe_symbols(args.nm, bexe) if bexe else {})
+        bres = Resolver(bprof, bexe, btab, libspecs, args.nm)
+        if not bres.reloc_ok:
+            print()
+            print("!! --diff: %s does not match %s; pass --base-exe/--base-map"
+                  % (args.diff, bexe))
+            NOTES.add("refused-diff", "the base profile does not match its executable")
+            return 2
+        saved = list(NOTES.items)
+        bmodel = analyze(bprof, bres, bprof.samples, bprof.unwrap(),
+                         gap_report(bprof, bprof.unwrap(), bres), args.nm)
+        NOTES.items[:] = saved          # the base run's own notes are not this run's
+        MODEL["diff"] = diff_models(bmodel, MODEL, args.top)
+
+    steps, base_len = next_steps(args, MODEL, prof)
+    MODEL["next"] = [argv for argv, _w in steps if argv]
+    print_next(steps, base_len)
+
     if args.expect_stack:
         if not prof.stacks:
             print()

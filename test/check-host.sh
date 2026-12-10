@@ -61,6 +61,51 @@ for k, v in {("exec.library", 516): "RawPutChar", ("exec.library", 426): "SumLib
     assert t.get(k) == v, (k, t.get(k), v)
 PY
 
+# For agents: the guide, JSON, one function, a diff.
+check "--guide explains the JSON fields" sh -c "python3 $R --guide | grep -q 'geiger-report/1'"
+$G chain.prof --exe build/geigerchain --map build/geigerchain.map --objdir . \
+    --json - --function chain_mid --diff chain.prof > "$OUT/r.json" 2>"$OUT/r.txt" || true
+check "--json carries the ranking, call graph, function, diff and next steps" python3 - "$OUT/r.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["schema"] == "geiger-report/1" and d["status"] == "ok" and d["exit_code"] == 0, d.get("status")
+assert d["functions"][0]["name"] == "chain_leaf" and d["functions"][0]["total"] >= d["functions"][0]["self"]
+assert d["run"]["stacks"] == "frame-pointer" and d["run"]["samples"] > 1000
+assert d["function"]["name"] == "chain_mid"
+assert [c["name"] for c in d["function"]["callers"]] == ["chain_outer_a"], d["function"]["callers"]
+assert [c["name"] for c in d["function"]["callees"]] == ["chain_leaf"], d["function"]["callees"]
+assert all(r["delta_ms"] == 0 for r in d["diff"]["functions"])      # a profile against itself
+assert any("--html" in argv for argv in d["next"])
+PY
+check "the text report ends with the next steps" grep -q "^next: the same command" "$OUT/r.txt"
+refuse "--function with no such function fails" \
+    $G chain.prof --exe build/geigerchain --map build/geigerchain.map --objdir . --function no_such_fn
+python3 $R --nm $NM chain.prof --exe build/geigerspin --map build/geigerspin.map --objdir . \
+    --allow-stale --json - > "$OUT/refused.json" 2>/dev/null || true
+check "a refusal is still valid JSON, with its reason" python3 - "$OUT/refused.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["status"] == "refused" and d["exit_code"] == 2, d
+assert d["quality"]["warnings"][-1]["code"].startswith("refused-"), d["quality"]["warnings"]
+PY
+$G chain.prof --exe build/geigerchain --map build/geigerchain.map --objdir . \
+    --timeline 4 --json "$OUT/t.json" > /dev/null 2>&1 || true
+check "--timeline slices cover every sample" python3 - "$OUT/t.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert len(d["timeline"]) == 4 and sum(s["samples"] for s in d["timeline"]) == d["run"]["samples"]
+assert d["timeline"][1]["top"][0]["name"] == "chain_leaf", d["timeline"][1]
+PY
+# rate100.prof: geigerchain at RATE=100 on the A3000, which holds the sampling
+# source 2.5 ms once a frame.  15% of the samples are missing, in steps of
+# 1.25 periods that no gap threshold sees.
+$G rate100.prof --json "$OUT/r100.json" > /dev/null 2>&1 || true
+check "unsampled time is the shortfall against the rate, not only long gaps" python3 - "$OUT/r100.json" <<'PY'
+import json, sys
+q = json.load(open(sys.argv[1]))["quality"]
+assert 12.0 < q["unsampled_pct"] < 18.0, q
+PY
+
 # The same checks must reject what is wrong.
 python3 -c "
 for l in open('spin.ranges'):

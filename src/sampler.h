@@ -271,6 +271,10 @@ struct ProfWindow
 /* The sample buffer with no SAMPLES=: this many seconds at the rate. */
 #define PROF_DEFAULT_SECONDS 600UL
 
+/* The lowest sampling rate: more than one sample per video frame, which the
+   timestamps need (see prof_start()). */
+#define PROF_MIN_RATE 100UL
+
 BOOL        prof_start(ULONG max_samples, ULONG rate_hz, ULONG channel);
 
 /*

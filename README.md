@@ -50,7 +50,7 @@ writes the profile to a file for the report on your development machine. Some mo
 | `OUT=`*file* | Write the profile, for `geiger-report`. |
 | `CALLS=`*n* | Record up to *n* callers per sample from the frame-pointer chain (code compiled with frame pointers; GCC's default at `-O0`, or `-fno-omit-frame-pointer`). |
 | `CALLSCAN=`*n* | Copy the top *n* longwords (up to 64) of the stack per sample; the report picks out the return addresses. For code built without frame pointers. |
-| `RATE=`*n* | Samples per second. Default 1000, or 250 on a 68000. |
+| `RATE=`*n* | Samples per second, 100 to 14000. Default 1000, or 250 on a 68000. |
 | `SAMPLES=`*n* | Size of the sample buffer. Default: ten minutes at the rate, at most a third of free memory. |
 | `STACK=`*n* | Stack for the program. Default 32768. |
 | `CHANNEL=`*n* | The audio channel to sample with, 0 to 3. Default: the first free one, from 3 down. |
@@ -95,6 +95,19 @@ Other outputs:
 | `--phase` *name* | Only the samples between a mark and the next. |
 | `--by-module` | A table by module. |
 | `--ndk` *dir* | Take library function names from an NDK's `lvo/` files instead of the built-in table. |
+
+### For agents and scripts
+
+`geiger-report --guide` explains the workflow, the terms, the pitfalls and every JSON field. Start there. Each text report ends with the next commands worth running on that profile.
+
+| Option | Output |
+|---|---|
+| `--json` *file* | The whole report as one JSON document (`-` for stdout; the text then goes to stderr). Warnings have stable codes; a refusal is still valid JSON, with its reason. |
+| `--function` *name* | One function in depth: self and total time in ms, callers, callees, the hottest source lines with their text, the hottest instructions. |
+| `--diff` *base.prof* | Compare with an earlier run, per function, in milliseconds. `--base-exe` and `--base-map` when the base run used another build. |
+| `--symbol` *name* | The sample count of one symbol, and whether it is in the symbol table at all. |
+
+Exit codes: 0 ok, 1 a self-test failed, 2 refused or nothing matched.
 
 The report refuses a profile and an executable that do not belong together: it checks every hunk's size against the run. Pass `--allow-stale` to read a profile older than its executable.
 

@@ -1091,6 +1091,13 @@ int              i;
     channel = opt[OPT_CHANNEL] ? (ULONG)*(LONG *)opt[OPT_CHANNEL] : PROF_ANY_CHANNEL;
     rate    = opt[OPT_RATE]    ? (ULONG)*(LONG *)opt[OPT_RATE]
             : (((eb->AttnFlags & AFF_68010) != 0) ? RATE_68010UP : RATE_68000);
+    if (opt[OPT_RATE] != 0L &&
+        (*(LONG *)opt[OPT_RATE] < (LONG)PROF_MIN_RATE || *(LONG *)opt[OPT_RATE] > 14000L))
+    {
+        say("Geiger: RATE must be %ld to 14000 samples a second", (long)PROF_MIN_RATE);
+        FreeArgs(rd);
+        return(RETURN_ERROR);
+    }
     system  = (BOOL)(opt[OPT_SYSTEM] != 0L);
     show_tasks = (BOOL)(opt[OPT_COMMAND] == 0L);
 
@@ -1100,6 +1107,11 @@ int              i;
     if (((opt[OPT_COMMAND] != 0L) + (opt[OPT_ATTACH] != 0L) + system) != 1)
     {
         say("Geiger: give a program to run, ATTACH=<task> or SYSTEM");
+        say("  Geiger MyProgram args               profile a program to its end");
+        say("  Geiger OUT=RAM:x.prof CALLSCAN=32 MyProgram   keep it for geiger-report");
+        say("  Geiger ATTACH=MyProgram SECONDS=10  a program already running");
+        say("  Geiger SYSTEM SECONDS=5             the whole machine");
+        say("  Geiger ?   all options;  Geiger.guide and geiger-report --guide explain");
         FreeArgs(rd);
         return(RETURN_ERROR);
     }
@@ -1283,6 +1295,13 @@ int              i;
         {
             say("Geiger: wrote %s (%ld samples)", (const char *)opt[OPT_OUT],
                 (long)prof_stored());
+            /* The next step, for whoever runs this for the first time. */
+            say("Geiger: next, on your development machine:");
+            say("Geiger:   geiger-report %s%s%s --map <map> --objdir <build dir>",
+                (const char *)FilePart((STRPTR)opt[OPT_OUT]),
+                seg != (BPTR)0 ? " --exe " : "",
+                seg != (BPTR)0 ? (const char *)FilePart((STRPTR)name) : "");
+            say("Geiger:   (geiger-report --guide explains the workflow)");
         }
         else
         {
@@ -1307,6 +1326,12 @@ int              i;
         {
             say("Geiger: could not write %s", (const char *)opt[OPT_FOLDED]);
         }
+    }
+
+    if (opt[OPT_OUT] == 0L)
+    {
+        say("Geiger: OUT=file keeps the run for geiger-report (callers,"
+            " source lines, a flame graph); CALLSCAN=32 adds call stacks");
     }
 
     sym_free();

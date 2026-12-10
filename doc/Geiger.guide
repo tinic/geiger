@@ -48,7 +48,7 @@ profiles everything. Without SECONDS=, Ctrl-C stops.
 @{b}ATTACH=name@{ub}      profile a running program instead
 @{b}SYSTEM@{ub}           profile the whole machine instead
 @{b}SECONDS=n@{ub}        with ATTACH or SYSTEM, stop after n seconds
-@{b}RATE=n@{ub}           samples per second; 1000, or 250 on a 68000
+@{b}RATE=n@{ub}           samples per second, 100 to 14000; 1000, or 250 on a 68000
 @{b}SAMPLES=n@{ub}        buffer size; ten minutes at the rate by default
 @{b}STACK=n@{ub}          stack for the program; 32768 by default
 @{b}CHANNEL=n@{ub}        audio channel to sample with, 0 to 3
@@ -77,6 +77,10 @@ Copy the profile to your development machine and run
 then open my.html in a browser: a timeline of the run, a flame graph, each function's callers, callees and code, and a table of all functions.
 
 With the program's linker map and object files (--map, --objdir) static functions are named too, and with objects compiled with -g, source lines. geiger-report needs Python 3 and the toolchain's nm and objdump.
+
+   geiger-report --guide
+
+explains how to read a profile. The text report ends with the next commands to try. --function NAME shows one function in depth, --diff OLD.prof compares two runs in milliseconds, and --json writes all of it for scripts and agents.
 @endnode
 
 @node Proving "Checking Geiger"

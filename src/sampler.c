@@ -1674,7 +1674,12 @@ BOOL             claimed = FALSE;
     prof_framecck = (prof_ntsc_video ? PROF_LINES_NTSC : PROF_LINES_PAL) *
                     PROF_CCK_LINE;
 
-    if (rate_hz < 32UL)    { rate_hz = 32UL; }
+    /* At least 100 Hz.  A sample's timestamp is the beam position, which
+       wraps once a video frame, and time is rebuilt on the assumption that
+       consecutive samples are less than a frame apart.  At 50 Hz (PAL) or
+       60 (NTSC) and below that fails: measured on an A3000, RATE=50 read as
+       262 Hz and RATE=32 as 59, so every duration was wrong. */
+    if (rate_hz < PROF_MIN_RATE) { rate_hz = PROF_MIN_RATE; }
     if (rate_hz > 14000UL) { rate_hz = 14000UL; }
     prof_rate = rate_hz;
 
