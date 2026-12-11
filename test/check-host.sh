@@ -59,6 +59,11 @@ winpath() {   # Node and Chrome on Windows take C:\ paths, not MSYS ones
 if [ -n "$CHROME" ] && command -v node > /dev/null; then
     check "the page works in a browser (headless Chrome)" \
         node "$(winpath "$HERE/viewer-test.mjs")" "$(winpath "$CHROME")" "$(winpath "$OUT/p.html")" chain_leaf
+    # The same profile marked as taken on Emu68 (header: grain 0, Emu68 1).
+    "$PY" -c "import struct,sys; b=bytearray(open('chain.prof','rb').read()); struct.pack_into('>2L', b, 120, 0, 1); open(sys.argv[1],'wb').write(b)" "$OUT/emu.prof"
+    $G "$OUT/emu.prof" --exe build/geigerchain --map build/geigerchain.map --objdir . --html "$OUT/emu.html" > /dev/null 2>&1
+    check "an Emu68 page shows the block view (headless Chrome)" \
+        node "$(winpath "$HERE/viewer-test.mjs")" "$(winpath "$CHROME")" "$(winpath "$OUT/emu.html")" chain_leaf
 else
     echo "skip the page works in a browser (no node, or no Chrome; CHROME=path)"
 fi

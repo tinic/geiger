@@ -166,6 +166,14 @@ try {
     check(`${hot} shows its code`, /<table|<pre/.test(code) && /\d+(\.\d+)?%/.test(code));
   }
 
+  // ---- Emu68 profiles: the ASM view groups samples into JIT blocks
+  if (hot && await js('!!D.emu68')) {
+    await js(`select(F.findIndex(f => f[0] === ${JSON.stringify(hot)}))`);
+    await js(`(() => { const b = [...document.querySelectorAll('#cview button')].find(b => b.dataset.v === 'ins'); if (b) b.click(); })()`);
+    const asm = await js(`document.getElementById('detail').textContent`);
+    check('Emu68: the ASM view labels whole blocks', /block of \d+/.test(asm) && /Emu68/.test(asm), asm.slice(0, 160));
+  }
+
   // ---- state in the address survives a reload
   const name = await js('S.sel >= 0 ? fname(S.sel) : null');
   await js(`document.getElementById('vinv').click()`);

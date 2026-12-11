@@ -2824,10 +2824,24 @@ function srcLookup(c,where){
     return {txt:f.text[ln-f.first].trim(),hits:f.hits[ln]||0};
   return {txt:'',hits:0};
 }
+// Emu68: a sample marks the entry of the JIT block that ran.  Group the
+// instructions into those blocks -- from each sampled entry to the next entry
+// or change of control flow, at most the GRAIN depth -- as emu68_blocks() does.
+const BLOCK_END=/^(b(ra|sr|hi|ls|cc|cs|ne|eq|vc|vs|pl|mi|ge|lt|gt|le)|db|j(mp|sr)|rt[sedr]|trap|illegal|stop)/;
+function emuBlocks(ins){
+  const lim=(D.emu68&&D.emu68.grain)||256, out=[]; let cur=null;
+  ins.forEach((r,i)=>{
+    if(r[2]||!cur||cur.len>=lim)cur={tot:0,len:0,first:i};
+    cur.len++; cur.tot+=r[2]; out[i]=cur;
+    if(BLOCK_END.test((r[1]||'').split(' ')[0]))cur=null;
+  });
+  return out;
+}
 function insTable(c,mixed){
-  const mx=Math.max(1,...c.ins.map(r=>r[2])), tot=c.ins.reduce((a,r)=>a+r[2],0)||1;
+  const blk=D.emu68?emuBlocks(c.ins):null;
+  const mx=Math.max(1,...c.ins.map((r,i)=>blk?blk[i].tot:r[2])), tot=c.ins.reduce((a,r)=>a+r[2],0)||1;
   let last=null, hotCount=0;
-  const html=c.ins.map(r=>{
+  const html=c.ins.map((r,i)=>{
     let hdr='';
     if(r[3]&&r[3]!==last){
       last=r[3];
@@ -2837,11 +2851,14 @@ function insTable(c,mixed){
         hdr=`<tr class="src-hdr"><td colspan="4"><span>${esc(r[3])}</span>${share}${sl.txt?`<span class="src-snippet">${esc(sl.txt)}</span>`:''}</td></tr>`;
       }
     }
-    const hc=heatClass(r[2],mx), isHot=r[2]>0&&r[2]>=mx*0.12;
+    // On Emu68 the whole block carries its samples; its entry row says so.
+    const b=blk?blk[i]:null, n=b?b.tot:r[2], entry=b?b.first===i:true;
+    const hc=heatClass(n,mx), isHot=entry&&n>0&&n>=mx*0.12;
     if(isHot)hotCount++;
-    return hdr+`<tr class="${hc}"${isHot?` data-hot="${r[2]}"`:''}><td class="o">${esc(r[0])}</td>`+
-      `<td class="h">${r[2]?`<span style="width:${Math.max(3,Math.round(46*r[2]/mx))}px"></span>`:''}</td>`+
-      `<td class="c">${r[2]?`${(100*r[2]/tot).toFixed(1)}% · ${fmtTime(r[2])}`:''}</td>`+
+    const label=!n||!entry?'':b?`${(100*n/tot).toFixed(1)}% · block of ${b.len}`:`${(100*n/tot).toFixed(1)}% · ${fmtTime(n)}`;
+    return hdr+`<tr class="${hc}"${isHot?` data-hot="${n}"`:''}><td class="o">${esc(r[0])}</td>`+
+      `<td class="h">${n&&entry?`<span style="width:${Math.max(3,Math.round(46*n/mx))}px"></span>`:''}</td>`+
+      `<td class="c">${label}</td>`+
       `<td class="src-code">${tintAsm(r[1])}</td></tr>`;
   }).join('');
   return {html,hotCount};
