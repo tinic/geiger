@@ -2039,305 +2039,934 @@ HTML_PAGE = r"""<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>@@TITLE@@</title>
 <style>
-.viz-root{color-scheme:light;--surface-1:#fff;--surface-2:#f4f4f4;--text-primary:#191919;--text-secondary:#666;
- --rule:#e2e2e2;--hit:#191919;--sel:rgba(37,125,224,.14);--sel-edge:#257de0;--heat:#f47230;--hot:rgba(244,114,48,.16);@@LIGHT@@}
-@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .viz-root{color-scheme:dark;--surface-1:#191919;
- --surface-2:#232323;--text-primary:#efefef;--text-secondary:#9c9c9c;--rule:#333;--hit:#efefef;--sel:rgba(51,140,237,.22);
- --sel-edge:#338ced;--heat:#e76624;--hot:rgba(231,102,36,.22);@@DARK@@}}
-:root[data-theme="dark"] .viz-root{color-scheme:dark;--surface-1:#191919;--surface-2:#232323;--text-primary:#efefef;
- --text-secondary:#9c9c9c;--rule:#333;--hit:#efefef;--sel:rgba(51,140,237,.22);--sel-edge:#338ced;--heat:#e76624;
- --hot:rgba(231,102,36,.22);@@DARK@@}
-*{box-sizing:border-box}body{margin:0}
-.viz-root{background:var(--surface-1);color:var(--text-primary);font:13px/1.4 -apple-system,Segoe UI,Helvetica,Arial,sans-serif;
- min-height:100vh;padding:16px 20px}
-.top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
-h1{font-size:18px;font-weight:600;margin:0}.sub{color:var(--text-secondary);margin:2px 0 12px}
-.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
-.bar input[type=search]{font:inherit;padding:5px 9px;border:1px solid var(--rule);border-radius:6px;background:var(--surface-1);
- color:inherit;width:230px}
-.bar select,.btn{font:inherit;padding:4px 9px;border:1px solid var(--rule);border-radius:6px;background:var(--surface-2);
- color:inherit;cursor:pointer}
-.bar label{display:flex;gap:5px;align-items:center;color:var(--text-secondary);cursor:pointer;white-space:nowrap}
-.seg{display:inline-flex;border:1px solid var(--rule);border-radius:6px;overflow:hidden}
-.seg button{font:inherit;padding:4px 9px;border:0;background:var(--surface-1);color:inherit;cursor:pointer}
-.seg button.on{background:var(--surface-2);font-weight:600}
-#found{color:var(--text-secondary)}
-.legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--text-secondary);margin:0 0 8px}
-.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
-.panel{border:1px solid var(--rule);border-radius:8px;padding:10px 12px;margin-bottom:12px;background:var(--surface-1)}
-.ph{display:flex;justify-content:space-between;align-items:baseline;gap:12px;color:var(--text-secondary);font-size:12px;margin-bottom:6px}
-.ph b{color:var(--text-primary);font-weight:600;font-size:13px;white-space:nowrap}
-#tl{width:100%;height:84px;display:block;cursor:crosshair}
-#crumbs{color:var(--text-secondary);min-height:18px;margin-bottom:6px;font-size:12px}
-#crumbs a{color:var(--text-primary);cursor:pointer;text-decoration:underline}
-.fgwrap{position:relative}#fg,#fgo{width:100%;display:block}#fgo{position:absolute;left:0;top:0;pointer-events:none}
+.viz-root{
+  color-scheme:light;
+  --surface-0:#f6f7f9; --surface-1:#ffffff; --surface-2:#eef1f5; --surface-3:#e4e8ef;
+  --text-primary:#16191e; --text-secondary:#5b6472; --text-muted:#858f9f;
+  --rule:#dde2ea; --rule-strong:#c6ceda;
+  --hit:#11161d; --sel:rgba(37,125,224,.12); --sel-strong:rgba(37,125,224,.22); --sel-edge:#257de0;
+  --heat:#f47230; --hot-1:rgba(244,114,48,.09); --hot-2:rgba(244,114,48,.18); --hot-3:rgba(244,114,48,.30);
+  --ok-bg:rgba(0,184,148,.12); --ok-fg:#00856a; --warn-bg:rgba(244,114,48,.14); --warn-fg:#c44e12;
+  --asm-op:#0f4c9c; --asm-reg:#9a4400; --asm-imm:#00755e; --asm-cmt:#7a8596;
+  --shadow:0 4px 16px rgba(15,23,42,.12);
+  @@LIGHT@@
+}
+@media (prefers-color-scheme:dark){
+  :root:where(:not([data-theme="light"])) .viz-root{
+    color-scheme:dark;
+    --surface-0:#111317; --surface-1:#181b20; --surface-2:#20242b; --surface-3:#2a303a;
+    --text-primary:#edf0f5; --text-secondary:#9aa3b2; --text-muted:#6c7585;
+    --rule:#2a303a; --rule-strong:#3c4554;
+    --hit:#ffffff; --sel:rgba(51,140,237,.18); --sel-strong:rgba(51,140,237,.30); --sel-edge:#4da0ff;
+    --heat:#f07434; --hot-1:rgba(240,116,52,.11); --hot-2:rgba(240,116,52,.22); --hot-3:rgba(240,116,52,.36);
+    --ok-bg:rgba(0,168,136,.16); --ok-fg:#3cd2b4; --warn-bg:rgba(240,116,52,.18); --warn-fg:#ff9a62;
+    --asm-op:#7cb8ff; --asm-reg:#f2a666; --asm-imm:#4cd6b8; --asm-cmt:#768091;
+    --shadow:0 8px 24px rgba(0,0,0,.45);
+    @@DARK@@
+  }
+}
+:root[data-theme="dark"] .viz-root{
+  color-scheme:dark;
+  --surface-0:#111317; --surface-1:#181b20; --surface-2:#20242b; --surface-3:#2a303a;
+  --text-primary:#edf0f5; --text-secondary:#9aa3b2; --text-muted:#6c7585;
+  --rule:#2a303a; --rule-strong:#3c4554;
+  --hit:#ffffff; --sel:rgba(51,140,237,.18); --sel-strong:rgba(51,140,237,.30); --sel-edge:#4da0ff;
+  --heat:#f07434; --hot-1:rgba(240,116,52,.11); --hot-2:rgba(240,116,52,.22); --hot-3:rgba(240,116,52,.36);
+  --ok-bg:rgba(0,168,136,.16); --ok-fg:#3cd2b4; --warn-bg:rgba(240,116,52,.18); --warn-fg:#ff9a62;
+  --asm-op:#7cb8ff; --asm-reg:#f2a666; --asm-imm:#4cd6b8; --asm-cmt:#768091;
+  --shadow:0 8px 24px rgba(0,0,0,.45);
+  @@DARK@@
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+.viz-root{
+  background:var(--surface-0); color:var(--text-primary);
+  font:12.5px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Helvetica,Arial,sans-serif;
+  min-height:100vh; display:flex; flex-direction:column;
+}
+.topbar{
+  display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;
+  padding:8px 14px; background:var(--surface-1); border-bottom:1px solid var(--rule);
+}
+.brand{display:flex; align-items:center; gap:10px; min-width:0; flex-wrap:wrap}
+.brand h1{font-size:15px; font-weight:650; margin:0; letter-spacing:-.01em; white-space:nowrap}
+.meta-chips{display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:11.5px; color:var(--text-secondary)}
+.chip{display:inline-flex; align-items:center; gap:5px; padding:2px 7px; border-radius:99px; background:var(--surface-2); border:1px solid var(--rule); white-space:nowrap; font-variant-numeric:tabular-nums}
+.chip.ok{background:var(--ok-bg); color:var(--ok-fg); border-color:transparent; cursor:pointer}
+.chip.warn{background:var(--warn-bg); color:var(--warn-fg); border-color:transparent; cursor:pointer; font-weight:500}
+.top-actions{display:flex; align-items:center; gap:6px}
+.toolbar{
+  display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;
+  padding:6px 14px; background:var(--surface-1); border-bottom:1px solid var(--rule);
+}
+.bar-group{display:flex; align-items:center; gap:7px; flex-wrap:wrap}
+.search-wrap{position:relative; display:inline-flex; align-items:center}
+.search-wrap input[type=search]{
+  font:inherit; padding:4px 26px 4px 9px; border:1px solid var(--rule); border-radius:6px;
+  background:var(--surface-0); color:inherit; width:220px; outline:none; transition:border-color .12s;
+}
+.search-wrap input[type=search]:focus{border-color:var(--sel-edge)}
+.search-kbd{position:absolute; right:7px; font:10.5px Menlo,monospace; color:var(--text-muted); pointer-events:none; border:1px solid var(--rule); border-radius:3px; padding:0 4px}
+.search-wrap input:not(:placeholder-shown) + .search-kbd{display:none}
+#found{color:var(--sel-edge); font-size:11.5px; font-weight:500; font-variant-numeric:tabular-nums}
+select,.btn{
+  font:inherit; font-size:12px; padding:4px 9px; border:1px solid var(--rule); border-radius:6px;
+  background:var(--surface-2); color:inherit; cursor:pointer; transition:background .1s, border-color .1s;
+}
+select:hover,.btn:hover{background:var(--surface-3); border-color:var(--rule-strong)}
+.btn.subtle{background:transparent; border-color:transparent; color:var(--text-secondary)}
+.btn.subtle:hover{background:var(--surface-2); color:var(--text-primary)}
+.btn.primary{background:var(--sel); border-color:var(--sel-edge); color:var(--sel-edge); font-weight:500}
+.btn.xs{font-size:11px; padding:2px 7px; border-radius:5px}
+.toggle-pill{
+  display:inline-flex; align-items:center; gap:5px; padding:3px 8px; border-radius:6px;
+  border:1px solid var(--rule); background:var(--surface-0); color:var(--text-secondary);
+  cursor:pointer; user-select:none; font-size:12px;
+}
+.toggle-pill:has(input:checked){background:var(--sel); border-color:var(--sel-edge); color:var(--text-primary)}
+.toggle-pill input{margin:0; accent-color:var(--sel-edge)}
+.seg{display:inline-flex; border:1px solid var(--rule); border-radius:6px; overflow:hidden; background:var(--surface-0)}
+.seg button{
+  font:inherit; font-size:12px; padding:4px 10px; border:0; background:transparent;
+  color:var(--text-secondary); cursor:pointer; border-right:1px solid var(--rule);
+}
+.seg button:last-child{border-right:0}
+.seg button:hover{color:var(--text-primary); background:var(--surface-2)}
+.seg button.on{background:var(--surface-2); color:var(--text-primary); font-weight:600}
+.legend{display:flex; gap:5px; align-items:center; flex-wrap:wrap}
+.cat-chip{
+  display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:99px;
+  border:1px solid transparent; background:var(--surface-0); color:var(--text-secondary);
+  font-size:11.5px; cursor:pointer; user-select:none; font-variant-numeric:tabular-nums;
+}
+.cat-chip:hover{border-color:var(--rule); color:var(--text-primary)}
+.cat-chip.solo{border-color:var(--sel-edge); background:var(--sel); color:var(--text-primary); font-weight:500}
+.cat-chip.dim{opacity:.4}
+.cat-chip i{display:inline-block; width:8px; height:8px; border-radius:2px}
+.cat-chip .pct{color:var(--text-muted); font-size:11px}
+.drawer{display:none; padding:9px 14px; background:var(--surface-2); border-bottom:1px solid var(--rule); font-size:12px; color:var(--text-secondary)}
+.drawer.on{display:block}
+.drawer p{margin:3px 0; max-width:1050px}
+.drawer b{color:var(--text-primary)}
+kbd{font:10.5px Menlo,Consolas,monospace; border:1px solid var(--rule-strong); background:var(--surface-1); border-radius:3px; padding:1px 4px; color:var(--text-primary)}
+.workspace{flex:1; display:flex; flex-direction:column; gap:8px; padding:10px 14px 14px; min-height:0}
+.panel{border:1px solid var(--rule); border-radius:8px; background:var(--surface-1); overflow:hidden; display:flex; flex-direction:column}
+.ph{
+  display:flex; justify-content:space-between; align-items:center; gap:10px;
+  padding:6px 10px; border-bottom:1px solid var(--rule); background:var(--surface-1);
+  color:var(--text-secondary); font-size:11.5px; min-height:30px;
+}
+.ph-left,.ph-right{display:flex; align-items:center; gap:8px; min-width:0}
+.ph b{color:var(--text-primary); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.03em; white-space:nowrap}
+.panel.collapsed .pbody{display:none}
+.panel.collapsed .ph{border-bottom:0}
+.tl-body{padding:6px 10px 4px; position:relative}
+#tl{width:100%; height:72px; display:block; cursor:crosshair}
+.range-pill{display:inline-flex; align-items:center; gap:6px; padding:1px 7px; border-radius:5px; background:var(--sel); color:var(--sel-edge); font-weight:500; font-variant-numeric:tabular-nums}
+.range-pill button{border:0; background:transparent; color:inherit; cursor:pointer; font-weight:700; padding:0 2px}
+.fg-body{padding:6px 10px 8px; overflow-y:auto; max-height:240px}
+#crumbs{color:var(--text-secondary); font-size:11.5px; display:flex; align-items:center; gap:5px; flex-wrap:wrap}
+#crumbs a{color:var(--sel-edge); cursor:pointer; text-decoration:none; font-weight:500}
+#crumbs a:hover{text-decoration:underline}
+.fgwrap{position:relative}
+#fg,#fgo{width:100%; display:block}
+#fgo{position:absolute; left:0; top:0; pointer-events:none}
 #fg{cursor:pointer}
-.cols{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:12px}
-@media (max-width:1100px){.cols{grid-template-columns:1fr}}
-#detail .none{color:var(--text-secondary)}
-#detail h2{font-size:14px;margin:0 0 2px;word-break:break-all;font-family:Menlo,Consolas,monospace;font-weight:600}
-#detail .meta{color:var(--text-secondary);margin-bottom:8px}
-.kv{display:flex;gap:22px;margin-bottom:8px}.kv div span{display:block;color:var(--text-secondary);font-size:11px}
-.kv div b{font-size:17px;font-variant-numeric:tabular-nums}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.mini{width:100%;border-collapse:collapse;font-size:12px;margin-bottom:8px}
-.mini th{text-align:left;color:var(--text-secondary);font-weight:500;border-bottom:1px solid var(--rule);padding:3px 8px 3px 0}
-.mini td{padding:2px 8px 2px 0;border-bottom:1px solid var(--rule);font-family:Menlo,Consolas,monospace;word-break:break-all}
-.mini td.n,.mini th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-.mini td.n{font-family:inherit}
-.mini tr.click{cursor:pointer}.mini tr.click:hover td{background:var(--surface-2)}
-.mini i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:-1px}
-.meter{display:inline-block;height:6px;border-radius:3px;background:var(--sel-edge);vertical-align:1px;margin-left:6px;opacity:.7}
-#tablewrap{max-height:520px;overflow:auto}
-#ftable th{cursor:pointer;position:sticky;top:0;background:var(--surface-1)}
-#ftable tr.on td{background:var(--sel)}
-.code{max-height:420px;overflow:auto;border:1px solid var(--rule);border-radius:6px;font:11.5px/1.45 Menlo,Consolas,monospace}
-.code table{border-collapse:collapse;width:100%}
-.code td{padding:0 8px 0 0;white-space:pre}
-.code td.o{color:var(--text-secondary);padding-left:8px;width:1%}
-.code td.c{text-align:right;width:1%;color:var(--text-secondary);font-variant-numeric:tabular-nums}
-.code td.h{width:64px}.code td.h span{display:block;height:8px;border-radius:2px;background:var(--heat)}
-.code tr.hot td{background:var(--hot)}.code tr.hot td.c{color:var(--text-primary);font-weight:600}
-.code tr.src td{color:var(--text-secondary);font-family:inherit;padding-top:4px;font-style:italic;background:var(--surface-2)}
-#tip{position:fixed;pointer-events:none;background:var(--surface-1);color:var(--text-primary);border:1px solid var(--rule);
- border-radius:6px;padding:6px 9px;box-shadow:0 2px 10px rgba(0,0,0,.2);display:none;max-width:560px;font-size:12px;z-index:5}
-#tip b{font-family:Menlo,Consolas,monospace;font-weight:600;word-break:break-all}#tip span{color:var(--text-secondary)}
-.hint{color:var(--text-secondary);font-size:12px}
-kbd{font:11px Menlo,monospace;border:1px solid var(--rule);border-radius:3px;padding:0 4px}
-#help{display:none}#help.on{display:block}#help p{margin:4px 0;max-width:980px}#help b{color:var(--text-primary)}
+.hsplit{
+  height:7px; margin:-4px 0; cursor:row-resize; display:flex; align-items:center; justify-content:center;
+  user-select:none;
+}
+.hsplit::after{content:""; width:44px; height:3px; border-radius:2px; background:var(--rule-strong); opacity:.55; transition:opacity .12s, background .12s}
+.hsplit:hover::after,.hsplit.drag::after{opacity:1; background:var(--sel-edge)}
+.workbench{display:grid; grid-template-columns:minmax(290px,33%) minmax(0,1fr); gap:10px; flex:1; min-height:460px}
+@media (max-width:1020px){.workbench{grid-template-columns:1fr}}
+.workbench.code-max .sidebar-panel{display:none}
+.workbench.code-max{grid-template-columns:1fr}
+#tablewrap{overflow:auto; flex:1; max-height:600px}
+.ftable{width:100%; border-collapse:collapse; font-size:12px}
+.ftable th{
+  text-align:left; color:var(--text-secondary); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.03em;
+  border-bottom:1px solid var(--rule); padding:6px 8px; position:sticky; top:0; background:var(--surface-1); z-index:2; cursor:pointer; user-select:none;
+}
+.ftable th.n,.ftable td.n{text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap}
+.ftable td{padding:4px 8px; border-bottom:1px solid var(--rule); vertical-align:middle}
+.ftable tr.click{cursor:pointer}
+.ftable tr.click:hover td{background:var(--surface-2)}
+.ftable tr.on td{background:var(--sel)}
+.ftable td.fn{font-family:Menlo,Consolas,ui-monospace,monospace; font-size:11.5px; max-width:210px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.ftable td.fn i{display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:6px; vertical-align:-1px; flex-shrink:0}
+.ftable td.self-cell{position:relative; padding-right:8px}
+.ftable .bar-bg{position:absolute; right:2px; top:3px; bottom:3px; background:var(--sel-strong); border-radius:3px; pointer-events:none; z-index:0}
+.ftable .bar-val{position:relative; z-index:1; font-weight:500}
+#detail{padding:0}
+.det-head{
+  display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;
+  padding:10px 12px; border-bottom:1px solid var(--rule); background:var(--surface-1);
+}
+.det-title{min-width:0}
+.det-title h2{font-size:14.5px; margin:0; font-family:Menlo,Consolas,ui-monospace,monospace; font-weight:650; word-break:break-all; display:flex; align-items:center; gap:7px}
+.det-title h2 i{display:inline-block; width:10px; height:10px; border-radius:3px; flex-shrink:0}
+.det-meta{color:var(--text-secondary); font-size:11.5px; margin-top:2px}
+.det-kpis{display:flex; align-items:center; gap:14px; flex-wrap:wrap}
+.kpi{display:flex; flex-direction:column; align-items:flex-end; font-variant-numeric:tabular-nums}
+.kpi .lbl{font-size:10px; text-transform:uppercase; letter-spacing:.04em; color:var(--text-muted)}
+.kpi .val{font-size:14px; font-weight:650}
+.kpi .sub{font-size:11px; color:var(--text-secondary)}
+.calls-strip{display:grid; grid-template-columns:1fr 1fr; gap:0; border-bottom:1px solid var(--rule); background:var(--surface-0)}
+.calls-col{padding:6px 12px}
+.calls-col:first-child{border-right:1px solid var(--rule)}
+.calls-hdr{font-size:10.5px; text-transform:uppercase; letter-spacing:.04em; color:var(--text-muted); font-weight:600; margin-bottom:4px; display:flex; justify-content:space-between}
+.mini{width:100%; border-collapse:collapse; font-size:11.5px}
+.mini td{padding:2px 4px; font-family:Menlo,Consolas,ui-monospace,monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:260px}
+.mini td.n{text-align:right; font-family:inherit; font-variant-numeric:tabular-nums; color:var(--text-secondary); width:1%; padding-left:8px}
+.mini tr.click{cursor:pointer}
+.mini tr.click:hover td{background:var(--surface-2)}
+.mini i{display:inline-block; width:7px; height:7px; border-radius:2px; margin-right:5px; vertical-align:0}
+.code-bar{
+  display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;
+  padding:6px 12px; border-bottom:1px solid var(--rule); background:var(--surface-1);
+}
+.code-wrap{position:relative; flex:1; overflow:auto; max-height:470px; background:var(--surface-1)}
+.workbench.code-max .code-wrap{max-height:74vh}
+.code-tbl{border-collapse:collapse; width:100%; font:12px/1.5 Menlo,Consolas,ui-monospace,monospace}
+.code-tbl td{padding:0 10px 0 0; white-space:pre; vertical-align:top}
+.code-tbl td.o{color:var(--text-muted); padding:0 8px 0 10px; width:1%; text-align:right; user-select:none; border-right:1px solid var(--rule)}
+.code-tbl td.h{width:54px; padding:4px 6px 0 8px; vertical-align:middle}
+.code-tbl td.h span{display:block; height:7px; border-radius:2px; background:var(--heat)}
+.code-tbl td.c{text-align:right; width:1%; color:var(--text-secondary); font-variant-numeric:tabular-nums; padding-right:12px; font-size:11px; white-space:nowrap}
+.code-tbl td.src-code{padding-left:4px; padding-right:14px}
+.code-tbl tr.hot1 td{background:var(--hot-1)}
+.code-tbl tr.hot2 td{background:var(--hot-2)}
+.code-tbl tr.hot3 td{background:var(--hot-3)}
+.code-tbl tr.hot2 td.c,.code-tbl tr.hot3 td.c{color:var(--text-primary); font-weight:600}
+.code-tbl tr.active-hot td{box-shadow:inset 0 1px 0 var(--heat), inset 0 -1px 0 var(--heat)}
+.code-tbl tr.active-hot td.o{box-shadow:inset 3px 0 0 var(--heat), inset 0 1px 0 var(--heat), inset 0 -1px 0 var(--heat); color:var(--text-primary); font-weight:600}
+.code-tbl tr.src-hdr td{
+  background:var(--surface-2); color:var(--text-secondary); padding:3px 10px;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; font-size:11.5px;
+  border-top:1px solid var(--rule); border-bottom:1px solid var(--rule);
+}
+.code-tbl tr.src-hdr .src-snippet{font-family:Menlo,Consolas,monospace; color:var(--text-primary); margin-left:8px}
+.asm-op{color:var(--asm-op); font-weight:600}
+.asm-reg{color:var(--asm-reg)}
+.asm-imm{color:var(--asm-imm)}
+.asm-cmt{color:var(--asm-cmt)}
+.empty-state{padding:28px 16px; color:var(--text-secondary); text-align:center}
+#tip{
+  position:fixed; pointer-events:none; background:var(--surface-1); color:var(--text-primary);
+  border:1px solid var(--rule-strong); border-radius:7px; padding:7px 10px; box-shadow:var(--shadow);
+  display:none; max-width:500px; font-size:12px; z-index:20; font-variant-numeric:tabular-nums;
+}
+#tip b{font-family:Menlo,Consolas,monospace; font-weight:600; word-break:break-all}
+#tip .tmeta{color:var(--text-secondary); font-size:11px; margin-top:2px}
+.hint{color:var(--text-secondary); font-size:11.5px}
 </style></head><body><div class="viz-root">
-<div class="top"><div><h1>@@TITLE@@</h1><p class="sub">@@SUB@@</p></div>
- <button class="btn" id="helpbtn">How to read this</button></div>
-<div class="panel hint" id="help">
- <p><b>Self</b> is time spent in a function's own instructions. <b>Total</b> adds the functions it calls. A function with high self time is where to optimise; one with high total and low self is where to look for what it calls.</p>
- <p><b>Flame</b> puts the program's entry at the bottom and what it calls above; <b>Icicle</b> turns that upside down. <b>Inverted</b> puts every function at the bottom with its callers above: use it when stacks were scanned (CALLSCAN=), since those do not always reach main.</p>
- <p><b>Click</b> a function to inspect it: callers, callees and, for the program's own code, its instructions with the samples that landed on each. <b>Double-click</b> to zoom into it; the trail above the graph leads back. <b>Drag</b> across the timeline to look at part of the run; with a function selected, the timeline shows when it ran.</p>
- <p>Width is the share of samples; colour is the kind of code, not heat. A name such as <b>exec.library/(after InitStruct)</b> means a place in Kickstart that is not near any entry point; Kickstart carries no symbols for its private routines. The address of this view, with its selection, zoom and range, can be bookmarked or shared.</p>
- <p><b>Code:</b> for the program's own functions, Source shows the lines with the samples their instructions took (when the program was compiled with -g and the files are where it was built), Instructions the 68k code, and Mixed both. <b>Instructions:</b> a sample records the address the CPU would have run next, so on a real 68k the cost shows on the instruction after the one that was running. On Emu68 (PiStorm) interrupts arrive only between translated blocks, so a function's samples gather on the first instruction of each block: read the block, the lines up to the next branch target, not the single highlighted instruction.</p>
- <p><kbd>/</kbd> search &nbsp; <kbd>Esc</kbd> reset &nbsp; <kbd>m</kbd> group by module &nbsp; <kbd>i</kbd> inverted &nbsp; <kbd>?</kbd> this help</p>
+<header class="topbar">
+  <div class="brand">
+    <h1 title="@@SUB@@">@@TITLE@@</h1>
+    <div class="meta-chips" id="metachips"></div>
+  </div>
+  <div class="top-actions">
+    <span class="seg" role="group" aria-label="Graph view">
+      <button id="vflame" class="on" title="the program's entry at the bottom">Flame</button>
+      <button id="vice" title="the program's entry at the top">Icicle</button>
+      <button id="vinv" title="each function at the bottom, its callers above (i)">Inverted</button>
+    </span>
+    <button class="btn" id="themebtn" title="Switch light / dark theme">◐ Auto</button>
+    <button class="btn" id="helpbtn" title="How to read this (?)">Help ?</button>
+  </div>
+</header>
+<div class="drawer" id="qualdrawer"></div>
+<div class="drawer" id="help">
+  <p><b>Self</b> is time spent in a function's own instructions. <b>Total</b> adds the functions it calls. High self is where to optimise; high total and low self is where to look for what it calls.</p>
+  <p><b>Flame</b> puts the program's entry at the bottom and what it calls above; <b>Icicle</b> turns that upside down. <b>Inverted</b> puts every function at the bottom with its callers above: use it when stacks were scanned (<code>CALLSCAN=</code>), since those do not always reach main.</p>
+  <p><b>Click</b> a function in the list or graph to inspect it. <b>Double-click</b> a flame box (or click <b>Zoom</b>) to zoom into it. <b>Drag</b> across the timeline to look at part of the run; with a function selected, the timeline shows when it ran. Click a category pill to solo that kind of code.</p>
+  <p>Width is the share of samples; colour is the kind of code, not heat. A name such as <b>exec.library/(after InitStruct)</b> is a place in Kickstart not near any entry point. The page URL stores your selection, zoom and time range.</p>
+  <p><b>Code:</b> Source shows lines with their samples (when compiled with <code>-g</code>), 68k ASM the instructions, and Mixed both. On a real 68k a sample lands on the instruction after the one that was running; on Emu68 (PiStorm) interrupts arrive between translated blocks, so read a block at a time.</p>
+  <p><kbd>/</kbd> search &nbsp; <kbd>↑</kbd>/<kbd>↓</kbd> or <kbd>j</kbd>/<kbd>k</kbd> step functions &nbsp; <kbd>n</kbd>/<kbd>p</kbd> next/prev hotspot &nbsp; <kbd>m</kbd> by module &nbsp; <kbd>i</kbd> inverted &nbsp; <kbd>Esc</kbd> zoom out / reset &nbsp; <kbd>?</kbd> help</p>
 </div>
-<div class="bar">
- <input id="q" type="search" placeholder="Search functions (text or /regex/)">
- <span id="found"></span>
- <select id="task"></select>
- <label><input id="idle" type="checkbox" checked> hide idle</label>
- <label title="fold functions into their modules: object files, libraries and devices"><input id="bymod" type="checkbox"> by module</label>
- <span class="seg"><button id="vflame" class="on" title="the program's entry at the bottom">Flame</button><button id="vice" title="the program's entry at the top">Icicle</button><button id="vinv" title="each function at the bottom, its callers above">Inverted</button></span>
- <button class="btn" id="reset">Reset</button>
+<div class="toolbar">
+  <div class="bar-group">
+    <span class="search-wrap">
+      <input id="q" type="search" placeholder="Search functions or /regex/">
+      <span class="search-kbd">/</span>
+    </span>
+    <span id="found"></span>
+    <select id="task"></select>
+    <label class="toggle-pill"><input id="idle" type="checkbox" checked> Hide idle</label>
+    <label class="toggle-pill" title="fold functions into their modules: object files, libraries and devices (m)"><input id="bymod" type="checkbox"> By module</label>
+    <button class="btn" id="reset">Reset</button>
+  </div>
+  <div class="legend" id="legend"></div>
 </div>
-<div class="legend" id="legend"></div>
-<div class="panel"><div class="ph"><b>Timeline</b><span id="tlinfo"></span></div><canvas id="tl"></canvas></div>
-<div class="panel"><div class="ph"><b>Flame graph</b><span>click to inspect · double-click to zoom · width is the share of samples</span></div>
- <div id="crumbs"></div><div class="fgwrap"><canvas id="fg"></canvas><canvas id="fgo"></canvas></div></div>
-<div class="cols">
- <div class="panel" id="detail"></div>
- <div class="panel"><div class="ph"><b>Functions</b><span>click a header to sort, a row to inspect</span></div>
-  <div id="tablewrap"><table class="mini" id="ftable"><thead><tr><th data-k="n">Function</th><th data-k="s" class="n">Self</th>
-  <th data-k="t" class="n">Total</th></tr></thead><tbody></tbody></table></div></div>
-</div>
+<main class="workspace">
+  <section class="panel" id="tlpanel">
+    <div class="ph">
+      <div class="ph-left">
+        <b>Timeline</b>
+        <span id="tlrange"></span>
+        <span id="tlinfo"></span>
+      </div>
+      <div class="ph-right">
+        <span id="markbtns"></span>
+        <button class="btn xs subtle" id="tlcol" title="Collapse/expand timeline">▾</button>
+      </div>
+    </div>
+    <div class="pbody tl-body"><canvas id="tl"></canvas></div>
+  </section>
+  <section class="panel" id="fgpanel">
+    <div class="ph">
+      <div class="ph-left">
+        <b id="fgtitle">Flame graph</b>
+        <span id="crumbs"></span>
+      </div>
+      <div class="ph-right">
+        <span class="hint">click inspect · double-click zoom</span>
+        <button class="btn xs subtle" id="fgcol" title="Collapse/expand flame graph">▾</button>
+      </div>
+    </div>
+    <div class="pbody fg-body" id="fgscroll">
+      <div class="fgwrap"><canvas id="fg"></canvas><canvas id="fgo"></canvas></div>
+    </div>
+  </section>
+  <div class="hsplit" id="hsplit" title="Drag to resize flame graph"></div>
+  <section class="workbench" id="workbench">
+    <div class="panel sidebar-panel">
+      <div class="ph">
+        <div class="ph-left"><b>Functions</b><span id="fcount"></span></div>
+        <div class="ph-right"><span class="hint">↑/↓ to step</span></div>
+      </div>
+      <div id="tablewrap">
+        <table class="ftable" id="ftable">
+          <thead><tr><th data-k="n">Function</th><th data-k="s" class="n">Self</th><th data-k="t" class="n">Total</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="panel" id="detail"></div>
+  </section>
+</main>
 <div id="tip"></div>
 </div>
 <script>
 const D=@@DATA@@;  // frames:[[name,kind,module]], stacks:[[fid..]], samp, time(ms), kinds, rate, note, code:{name:{ins:[[off,text,n,line]]}}
-const css=getComputedStyle(document.querySelector('.viz-root'));
-const col=k=>css.getPropertyValue('--k-'+k).trim(),tcol=k=>css.getPropertyValue('--t-'+k).trim(),cv=v=>css.getPropertyValue(v).trim();
+const rootEl=document.querySelector('.viz-root');
 const $=id=>document.getElementById(id);
 const tip=$('tip'),fg=$('fg'),fgo=$('fgo'),tl=$('tl');
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const KIND=Object.fromEntries(D.kinds.map((k,i)=>[k[0],i]));
 
-// ---- the two ways of naming frames: by function, and folded into modules
-const F=D.frames.slice();                       // [name,kind,module]
-const MODF=new Map();                           // module name -> frame id
+function cv(v){return getComputedStyle(rootEl).getPropertyValue(v).trim()}
+function col(k){return cv('--k-'+k)}
+function tcol(k){return cv('--t-'+k)}
+
+function hexToHsl(hex){
+  hex=hex.replace('#','');
+  if(hex.length===3)hex=hex.split('').map(c=>c+c).join('');
+  const r=parseInt(hex.slice(0,2),16)/255,g=parseInt(hex.slice(2,4),16)/255,b=parseInt(hex.slice(4,6),16)/255;
+  const max=Math.max(r,g,b),min=Math.min(r,g,b); let h=0,s=0,l=(max+min)/2;
+  if(max!==min){const d=max-min; s=l>.5?d/(2-max-min):d/(max+min);
+    h=max===r?(g-b)/d+(g<b?6:0):max===g?(b-r)/d+2:(r-g)/d+4; h*=60}
+  return [h,s*100,l*100];
+}
+function hashStr(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}return (h>>>0)/4294967295}
+const shadeCache=new Map();
+function frameCol(kind,name){
+  if(kind==='task'||kind==='idle'||kind==='unattributed')return col(kind);
+  const dark=document.documentElement.getAttribute('data-theme')==='dark'||
+    (!document.documentElement.getAttribute('data-theme')&&matchMedia('(prefers-color-scheme:dark)').matches);
+  const key=(dark?'d:':'l:')+kind+':'+name;
+  if(shadeCache.has(key))return shadeCache.get(key);
+  const base=col(kind);
+  if(!base.startsWith('#'))return base;
+  const [h,s,l]=hexToHsl(base);
+  const u=hashStr(name), dl=(u-0.5)*14, dh=(hashStr(name+'#')-0.5)*10;
+  const lMin=dark?52:38, lMax=dark?65:54;
+  const out=`hsl(${(h+dh+360)%360|0} ${Math.max(25,Math.min(92,s))|0}% ${Math.max(lMin,Math.min(lMax,l+dl))|0}%)`;
+  shadeCache.set(key,out); return out;
+}
+
+const msPerSample=D.msPer||(D.rate?(D.step||1)*1000/D.rate:1);
+function fmtTime(samples){
+  const ms=samples*msPerSample;
+  if(ms>=1000)return (ms/1000).toFixed(2)+' s';
+  if(ms>=10)return ms.toFixed(0)+' ms';
+  return ms.toFixed(1)+' ms';
+}
+
+const F=D.frames.slice();
+const MODF=new Map();
 function modFrame(f){const [n,k,m]=F[f];if(k==='task'||k==='idle')return f;const key=(m||n);
- if(!MODF.has(key)){MODF.set(key,F.length);F.push([key,k,key])}return MODF.get(key)}
+  if(!MODF.has(key)){MODF.set(key,F.length);F.push([key,k,key])}return MODF.get(key)}
 const nF=D.frames.length;for(let f=0;f<nF;f++)modFrame(f);
 const MSTK=D.stacks.map(st=>{const o=[];for(const f of st){const m=modFrame(f);if(o[o.length-1]!==m)o.push(m)}return o});
 const IDLE=F.findIndex(f=>f[1]==='idle');
-let S={range:null,task:-1,idle:true,mod:false,mode:'flame',q:'',zoom:[],sel:-1,sortK:'s',sortDir:-1,code:'src'};
-let query=null;
+
+let S={range:null,task:-1,idle:true,mod:false,mode:'flame',q:'',zoom:[],sel:-1,sortK:'s',sortDir:-1,code:'src',cat:null,codeMax:false};
+let query=null, tlHoverT=null, hotIdx=0, lastRows=[], showAllCalls=false;
 const stacksOf=()=>S.mod?MSTK:D.stacks;
 const fname=f=>F[f][0];
 function setQuery(v){S.q=v;v=v.trim();if(!v)query=null;else if(v.length>2&&v[0]==='/'&&v.endsWith('/')){try{query=new RegExp(v.slice(1,-1),'i')}catch(_){query=null}}else query=v.toLowerCase()}
 const match=n=>query?(query instanceof RegExp?query.test(n):n.toLowerCase().includes(query)):false;
 
-$('legend').innerHTML=D.kinds.filter(k=>k[0]!=='task').map(k=>`<span><i style="background:${col(k[0])}"></i>${esc(k[1])}</span>`).join('');
+const tmax=D.time.length?Math.max(D.time[D.time.length-1],1):1;
+(function initHeader(){
+  const q=D.quality||{};
+  const warns=q.warnings||[];
+  const hasWarn=warns.length>0||(q.unsampled_pct||0)>=5||(q.dropped||0)>0;
+  $('metachips').innerHTML=
+    `<span class="chip">${(tmax/1000).toFixed(2)} s</span>`+
+    `<span class="chip">${(D.samp.length*(D.step||1)).toLocaleString()} samples @ ${D.rate} Hz</span>`+
+    (q.stack_mode?`<span class="chip">${esc(q.stack_mode)}</span>`:'')+
+    (q.cpu?`<span class="chip">${esc(q.cpu)}</span>`:'')+
+    (D.note?`<span class="chip">${esc(D.note)}</span>`:'')+
+    (D.quality?`<button class="chip ${hasWarn?'warn':'ok'}" id="qualbtn" title="Click for measurement quality notes">`+
+      `${hasWarn?'⚠':'✓'} ${(q.unsampled_pct||0).toFixed(1)}% masked${warns.length?' · '+warns.length+(warns.length===1?' note':' notes'):''}</button>`:'');
+  if(D.quality){
+    $('qualdrawer').innerHTML=
+      `<p><b>Measurement quality:</b> ${(q.unsampled_pct||0).toFixed(1)}% of wall time had interrupts masked (<code>Disable()</code> or level 5/6). ${(q.dropped||0).toLocaleString()} samples dropped.</p>`+
+      warns.map(w=>`<p><b>${esc(w.code)}:</b> ${esc(w.text)}</p>`).join('');
+    $('qualbtn').onclick=()=>$('qualdrawer').classList.toggle('on');
+  }
+})();
+
 const tasks=[...new Set(D.stacks.map(s=>s[0]))];
-$('task').innerHTML='<option value="-1">all tasks</option>'+tasks.map(t=>`<option value="${t}">${esc(fname(t))}</option>`).join('');
+$('task').innerHTML='<option value="-1">All tasks ('+tasks.length+')</option>'+tasks.map(t=>`<option value="${t}">${esc(fname(t))}</option>`).join('');
+if(tasks.length<=1)$('task').style.display='none';
 
-function selected(){const STK=stacksOf(),n=D.samp.length,cnt=new Float64Array(STK.length);let tot=0;
- for(let i=0;i<n;i++){const t=D.time[i];if(S.range&&(t<S.range[0]||t>S.range[1]))continue;const s=D.samp[i],st=STK[s];
-  if(S.task>=0&&st[0]!==S.task)continue;if(S.idle&&IDLE>=0&&st[st.length-1]===IDLE)continue;cnt[s]++;tot++}
- return {cnt,tot}}
-function buildTree(cnt){const STK=stacksOf(),root={f:-1,v:0,self:0,c:new Map()};
- for(let s=0;s<cnt.length;s++){const n=cnt[s];if(!n)continue;let st=STK[s];if(S.mode==='inverted')st=st.slice(1).reverse();
-  let pre=0;for(;pre<S.zoom.length;pre++)if(st[pre]!==S.zoom[pre])break;if(pre<S.zoom.length)continue;
-  let node=root;node.v+=n;for(let i=S.zoom.length;i<st.length;i++){const f=st[i];let c=node.c.get(f);
-   if(!c){c={f,v:0,self:0,c:new Map()};node.c.set(f,c)}c.v+=n;node=c}node.self+=n}
- return root}
+if(D.marks&&D.marks.length){
+  const mb=[];
+  for(let i=0;i<D.marks.length;i++){
+    const m=D.marks[i];
+    if(m.label==='end')continue;
+    const end=D.marks[i+1]?D.marks[i+1].t:tmax;
+    if(end-m.t>0&&end-m.t<tmax*0.98){
+      mb.push(`<button class="btn xs" data-m0="${m.t}" data-m1="${end}" title="Select phase '${esc(m.label)}'">Phase: ${esc(m.label)}</button>`);
+    }
+  }
+  $('markbtns').innerHTML=mb.join(' ');
+  $('markbtns').onclick=e=>{const b=e.target.closest('button[data-m0]');if(!b)return;S.range=[+b.dataset.m0,+b.dataset.m1];draw()};
+}
 
-// ---- flame graph, with a hover overlay that marks every place a function appears
-const ROW=19;let rects=[],lastRoot=null,lastTot=0,hoverF=-1;
-function drawFlame(){const {cnt,tot}=selected();const root=buildTree(cnt);lastRoot=root;lastTot=root.v;const W=fg.clientWidth;
- let depth=0;(function d(n,l){depth=Math.max(depth,l);for(const c of n.c.values())d(c,l+1)})(root,0);
- const H=Math.max(depth,1)*ROW+2,dpr=devicePixelRatio||1;
- for(const c of [fg,fgo]){c.width=W*dpr;c.height=H*dpr;c.style.height=H+'px'}
- const g=fg.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);g.font='11px Menlo,Consolas,monospace';g.textBaseline='middle';
- rects=[];const total=root.v||1;
- (function walk(n,x,l){const kids=[...n.c.values()].sort((a,b)=>b.v-a.v);let cx=x;
-  for(const c of kids){const w=W*c.v/total;if(w>=0.4){const y=S.mode==='icicle'?l*ROW:H-(l+1)*ROW;
-    const kind=F[c.f][1],nm=fname(c.f),m=match(nm);
-    g.globalAlpha=query&&!m?0.28:1;g.fillStyle=col(kind);g.fillRect(cx,y+1,Math.max(w-1,0.6),ROW-2);
-    if(w>34){g.fillStyle=tcol(kind);const max=Math.floor((w-8)/6.7);
-     g.fillText(nm.length>max?nm.slice(0,Math.max(max-1,1))+'…':nm,cx+4,y+ROW/2+0.5)}
-    rects.push([cx,y,w,c]);walk(c,cx,l+1)}cx+=w}})(root,0,0);
- g.globalAlpha=1;drawOverlay();
- if(query){let s=0;(function cm(n){if(n.f>=0&&match(fname(n.f))){s+=n.v;return}for(const c of n.c.values())cm(c)})(root);
-  $('found').textContent=`${s} samples (${(100*s/total).toFixed(1)}%) match`}else $('found').textContent='';
- $('crumbs').innerHTML=['<a data-z="0">all</a>'].concat(S.zoom.map((f,i)=>i<S.zoom.length-1?`<a data-z="${i+1}">${esc(fname(f))}</a>`:esc(fname(f)))).join(' › ')
-  +` <span class="hint">· ${tot} samples in view${S.zoom.length?' · double-click empty space or Esc to zoom out':''}</span>`}
-function drawOverlay(){const dpr=devicePixelRatio||1,g=fgo.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,fgo.width,fgo.height);
- for(const [x,y,w,c] of rects){if(c.f===S.sel){g.strokeStyle=cv('--hit');g.lineWidth=2;g.strokeRect(x+1,y+2,Math.max(w-3,1),ROW-4)}
-  else if(c.f===hoverF){g.strokeStyle=cv('--sel-edge');g.lineWidth=1.5;g.strokeRect(x+.75,y+1.75,Math.max(w-2.5,1),ROW-3.5)}}}
+function selected(){
+  const STK=stacksOf(),n=D.samp.length,cnt=new Float64Array(STK.length); let tot=0;
+  for(let i=0;i<n;i++){
+    const t=D.time[i];
+    if(S.range&&(t<S.range[0]||t>S.range[1]))continue;
+    const s=D.samp[i],st=STK[s];
+    if(S.task>=0&&st[0]!==S.task)continue;
+    const leaf=st[st.length-1];
+    if(S.idle&&IDLE>=0&&leaf===IDLE)continue;
+    if(S.cat&&F[leaf][1]!==S.cat)continue;
+    cnt[s]++; tot++;
+  }
+  return {cnt,tot};
+}
+function selectedAllCats(){
+  const STK=stacksOf(),n=D.samp.length,byCat=new Map(); let tot=0;
+  for(let i=0;i<n;i++){
+    const t=D.time[i];
+    if(S.range&&(t<S.range[0]||t>S.range[1]))continue;
+    const s=D.samp[i],st=STK[s];
+    if(S.task>=0&&st[0]!==S.task)continue;
+    const leaf=st[st.length-1];
+    if(S.idle&&IDLE>=0&&leaf===IDLE)continue;
+    const k=F[leaf][1]; byCat.set(k,(byCat.get(k)||0)+1); tot++;
+  }
+  return {byCat,tot};
+}
+
+function drawLegend(){
+  const {byCat,tot}=selectedAllCats(), t=tot||1;
+  $('legend').innerHTML=D.kinds.filter(k=>k[0]!=='task'&&!(S.idle&&k[0]==='idle')).map(([k,label])=>{
+    const v=byCat.get(k)||0;
+    const cls=S.cat?(S.cat===k?'cat-chip solo':'cat-chip dim'):'cat-chip';
+    return `<button class="${cls}" data-cat="${k}" title="Click to solo '${esc(label)}' (click again to clear)">`+
+      `<i style="background:${col(k)}"></i>${esc(label)} <span class="pct">${(100*v/t).toFixed(1)}%</span></button>`;
+  }).join('');
+}
+$('legend').onclick=e=>{const b=e.target.closest('button[data-cat]');if(!b)return;const k=b.dataset.cat;S.cat=(S.cat===k)?null:k;draw()};
+
+function updateResetBtn(){
+  let active=0;
+  if(S.range)active++; if(S.zoom.length)active++; if(S.q)active++; if(S.cat)active++; if(S.task>=0)active++;
+  const btn=$('reset');
+  btn.textContent=active?`Reset (${active})`:'Reset';
+  btn.classList.toggle('primary',active>0);
+}
+
+const ROW=20; let rects=[], lastRoot=null, lastTot=0, hoverF=-1;
+function buildTree(cnt){
+  const STK=stacksOf(),root={f:-1,v:0,self:0,c:new Map()};
+  for(let s=0;s<cnt.length;s++){
+    const n=cnt[s]; if(!n)continue;
+    let st=STK[s]; if(S.mode==='inverted')st=st.slice(1).reverse();
+    let pre=0; for(;pre<S.zoom.length;pre++)if(st[pre]!==S.zoom[pre])break;
+    if(pre<S.zoom.length)continue;
+    let node=root; node.v+=n;
+    for(let i=S.zoom.length;i<st.length;i++){
+      const f=st[i]; let c=node.c.get(f);
+      if(!c){c={f,v:0,self:0,c:new Map()};node.c.set(f,c)}
+      c.v+=n; node=c;
+    }
+    node.self+=n;
+  }
+  return root;
+}
+function drawFlame(){
+  const {cnt,tot}=selected(); const root=buildTree(cnt); lastRoot=root; lastTot=root.v;
+  const W=fg.clientWidth||800;
+  let depth=0; (function d(n,l){depth=Math.max(depth,l);for(const c of n.c.values())d(c,l+1)})(root,0);
+  const H=Math.max(depth,1)*ROW+4, dpr=devicePixelRatio||1;
+  for(const c of [fg,fgo]){c.width=W*dpr;c.height=H*dpr;c.style.height=H+'px'}
+  const g=fg.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,H);
+  g.font='11px Menlo,Consolas,ui-monospace,monospace'; g.textBaseline='middle';
+  rects=[]; const total=root.v||1;
+  (function walk(n,x,l){
+    const kids=[...n.c.values()].sort((a,b)=>b.v-a.v); let cx=x;
+    for(const c of kids){
+      const w=W*c.v/total;
+      if(w>=0.5){
+        const y=S.mode==='icicle'?l*ROW+1:H-(l+1)*ROW-1;
+        const kind=F[c.f][1], nm=fname(c.f), m=match(nm);
+        g.globalAlpha=query&&!m?0.24:1;
+        g.fillStyle=frameCol(kind,nm);
+        const rw=Math.max(w-1,0.8), rh=ROW-2;
+        g.beginPath();
+        if(rw>6&&g.roundRect){g.roundRect(cx,y,rw,rh,2.5);g.fill()}else{g.fillRect(cx,y,rw,rh)}
+        if(w>36){
+          g.fillStyle=tcol(kind);
+          const max=Math.floor((w-10)/6.6);
+          g.fillText(nm.length>max?nm.slice(0,Math.max(max-1,1))+'…':nm,cx+5,y+rh/2+0.5);
+        }
+        rects.push([cx,y,w,c]); walk(c,cx,l+1);
+      }
+      cx+=w;
+    }
+  })(root,0,0);
+  g.globalAlpha=1; drawOverlay();
+  $('fgtitle').textContent=S.mode==='icicle'?'Icicle graph':S.mode==='inverted'?'Inverted flame':'Flame graph';
+  if(query){
+    let s=0;(function cm(n){if(n.f>=0&&match(fname(n.f))){s+=n.v;return}for(const c of n.c.values())cm(c)})(root);
+    $('found').textContent=`${(100*s/total).toFixed(1)}% (${fmtTime(s)})`;
+  }else $('found').textContent='';
+  const zBtn=S.zoom.length?`<button class="btn xs" id="zout">← Out</button>`:'';
+  $('crumbs').innerHTML=zBtn+['<a data-z="0">all</a>'].concat(S.zoom.map((f,i)=>
+    i<S.zoom.length-1?`<a data-z="${i+1}">${esc(fname(f))}</a>`:`<span>${esc(fname(f))}</span>`
+  )).join(' › ')+` <span>· ${fmtTime(root.v)} (${(root.v*(D.step||1)).toLocaleString()} samples)</span>`;
+  const zo=$('zout'); if(zo)zo.onclick=()=>{S.zoom.pop();draw()};
+  if(S.mode!=='icicle')$('fgscroll').scrollTop=$('fgscroll').scrollHeight;
+}
+function drawOverlay(){
+  const dpr=devicePixelRatio||1,g=fgo.getContext('2d');
+  g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,fgo.width,fgo.height);
+  for(const [x,y,w,c] of rects){
+    if(c.f===S.sel){g.strokeStyle=cv('--hit');g.lineWidth=2;g.strokeRect(x+1,y+1,Math.max(w-3,1),ROW-4)}
+    else if(c.f===hoverF){g.strokeStyle=cv('--sel-edge');g.lineWidth=1.5;g.strokeRect(x+.75,y+.75,Math.max(w-2.5,1),ROW-3.5)}
+  }
+}
 $('crumbs').onclick=e=>{const z=e.target.dataset.z;if(z===undefined)return;S.zoom=S.zoom.slice(0,+z);draw()};
 function hit(e){const r=fg.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
- for(const q of rects)if(x>=q[0]&&x<q[0]+q[2]&&y>=q[1]&&y<q[1]+ROW)return q;return null}
-function showTip(e,html){tip.innerHTML=html;tip.style.display='block';
- tip.style.left=Math.min(e.clientX+14,innerWidth-tip.offsetWidth-8)+'px';tip.style.top=Math.min(e.clientY+14,innerHeight-tip.offsetHeight-8)+'px'}
-fg.onmousemove=e=>{const q=hit(e);const f=q?q[3].f:-1;if(f!==hoverF){hoverF=f;drawOverlay()}
- if(!q){tip.style.display='none';return}const c=q[3],tot=lastTot||1;
- showTip(e,`<b>${esc(fname(c.f))}</b><br><span>${esc(F[c.f][2]||'')}</span><br>`+
-  `here: ${c.v} samples (${(100*c.v/tot).toFixed(1)}%), self ${c.self} · click to inspect, double-click to zoom`)};
+  for(const q of rects)if(x>=q[0]&&x<q[0]+q[2]&&y>=q[1]&&y<q[1]+ROW)return q;return null}
+function showTip(e,html){
+  tip.innerHTML=html; tip.style.display='block';
+  tip.style.left=Math.min(e.clientX+14,innerWidth-tip.offsetWidth-10)+'px';
+  tip.style.top=Math.min(e.clientY+14,innerHeight-tip.offsetHeight-10)+'px';
+}
+fg.onmousemove=e=>{
+  const q=hit(e); const f=q?q[3].f:-1;
+  if(f!==hoverF){hoverF=f;drawOverlay()}
+  if(!q){tip.style.display='none';return}
+  const c=q[3],tot=lastTot||1;
+  showTip(e,`<b>${esc(fname(c.f))}</b><div class="tmeta">${esc(F[c.f][2]||'')}</div>`+
+    `<div style="margin-top:3px">Total: <b>${(100*c.v/tot).toFixed(1)}%</b> (${fmtTime(c.v)}) · Self: ${(100*c.self/tot).toFixed(1)}% (${fmtTime(c.self)})</div>`+
+    `<div class="tmeta">${(c.v*(D.step||1)).toLocaleString()} samples · click to inspect, double-click to zoom</div>`);
+};
 fg.onmouseleave=()=>{tip.style.display='none';hoverF=-1;drawOverlay()};
 fg.onclick=e=>{const q=hit(e);if(q)select(q[3].f)};
-fg.ondblclick=e=>{const q=hit(e);if(!q){S.zoom=S.zoom.slice(0,-1);draw();return}const c=q[3];if(!c.c.size)return;
- const path=[];(function find(n,trail){for(const k of n.c.values()){if(k===c){path.push(...trail,k.f);return true}
-  if(find(k,[...trail,k.f]))return true}return false})(lastRoot,[]);S.zoom=S.zoom.concat(path);select(c.f)};
+fg.ondblclick=e=>{
+  const q=hit(e); if(!q){S.zoom=S.zoom.slice(0,-1);draw();return}
+  const c=q[3]; if(!c.c.size)return;
+  const path=[];(function find(n,trail){for(const k of n.c.values()){if(k===c){path.push(...trail,k.f);return true}
+    if(find(k,[...trail,k.f]))return true}return false})(lastRoot,[]);
+  S.zoom=S.zoom.concat(path); select(c.f);
+};
 
-// ---- timeline
-const tmax=D.time.length?Math.max(D.time[D.time.length-1],1):1;let drag=null;
-function drawTimeline(){const W=tl.clientWidth,H=84,dpr=devicePixelRatio||1;tl.width=W*dpr;tl.height=H*dpr;
- const g=tl.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);const nb=Math.max(60,Math.floor(W/3)),K=D.kinds.length;
- const STK=stacksOf(),bins=Array.from({length:nb},()=>new Float64Array(K));let mx=1;const focus=S.sel>=0||query;
- for(let i=0;i<D.samp.length;i++){const st=STK[D.samp[i]];if(S.task>=0&&st[0]!==S.task)continue;
-  const leaf=st[st.length-1];if(S.idle&&leaf===IDLE)continue;const b=Math.min(nb-1,Math.floor(D.time[i]/tmax*nb));
-  let k;if(focus){const on=S.sel>=0?st.includes(S.sel):st.some(f=>match(fname(f)));k=on?KIND[F[S.sel>=0?S.sel:leaf][1]]:KIND.task}
-  else k=KIND[F[leaf][1]];bins[b][k]++}
- for(const b of bins){let s=0;for(const v of b)s+=v;mx=Math.max(mx,s)}
- const bw=W/nb,ph=H-14,order=focus?[...Array(K).keys()].filter(k=>D.kinds[k][0]!=='task').concat([KIND.task]):[...Array(K).keys()];
- bins.forEach((b,i)=>{let y=ph;for(const k of order){if(!b[k])continue;const h=b[k]/mx*(ph-4);g.fillStyle=col(D.kinds[k][0]);
-  g.fillRect(i*bw,y-h,Math.max(bw-1,1),h);y-=h}});
- g.fillStyle=cv('--text-secondary');g.font='10px -apple-system,Helvetica,sans-serif';
- for(let k=0;k<=4;k++){const t=tmax*k/4,x=Math.min(W-34,Math.max(0,W*k/4-(k?16:0)));g.fillText((t/1000).toFixed(2)+' s',x,H-2)}
- const r=drag||S.range;if(r){const x0=r[0]/tmax*W,x1=r[1]/tmax*W;g.fillStyle=cv('--sel');
-  g.fillRect(Math.min(x0,x1),0,Math.abs(x1-x0),ph);g.strokeStyle=cv('--sel-edge');g.lineWidth=1.5;g.strokeRect(Math.min(x0,x1)+.5,.5,Math.abs(x1-x0),ph-1)}
- $('tlinfo').textContent=(S.range?`${(S.range[0]/1000).toFixed(3)}–${(S.range[1]/1000).toFixed(3)} s selected (double-click to clear) · `:'')+
-  (S.sel>=0?`coloured: when ${fname(S.sel)} is on the stack · `:query?'coloured: samples matching the search · ':'')+
-  `${(tmax/1000).toFixed(2)} s, ${D.samp.length} samples at ${D.rate} Hz${D.note?' · '+D.note:''}`}
+let drag=null, tlBins=[], tlNb=1;
+function drawTimeline(){
+  const W=tl.clientWidth||800, H=72, dpr=devicePixelRatio||1;
+  tl.width=W*dpr; tl.height=H*dpr;
+  const g=tl.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,H);
+  const nb=Math.max(80,Math.floor(W/3)), K=D.kinds.length;
+  const STK=stacksOf(), bins=Array.from({length:nb},()=>new Float64Array(K));
+  let mx=1; const focus=S.sel>=0||query;
+  for(let i=0;i<D.samp.length;i++){
+    const st=STK[D.samp[i]];
+    if(S.task>=0&&st[0]!==S.task)continue;
+    const leaf=st[st.length-1];
+    if(S.idle&&leaf===IDLE)continue;
+    if(S.cat&&F[leaf][1]!==S.cat)continue;
+    const b=Math.min(nb-1,Math.floor(D.time[i]/tmax*nb));
+    let k;
+    if(focus){const on=S.sel>=0?st.includes(S.sel):st.some(f=>match(fname(f)));k=on?KIND[F[S.sel>=0?S.sel:leaf][1]]:KIND.task}
+    else k=KIND[F[leaf][1]];
+    bins[b][k]++;
+  }
+  tlBins=bins; tlNb=nb;
+  for(const b of bins){let s=0;for(const v of b)s+=v;mx=Math.max(mx,s)}
+  const bw=W/nb, ph=H-15;
+  const order=focus?[...Array(K).keys()].filter(k=>D.kinds[k][0]!=='task').concat([KIND.task]):[...Array(K).keys()];
+  bins.forEach((b,i)=>{
+    let y=ph;
+    for(const k of order){
+      if(!b[k])continue;
+      const h=b[k]/mx*(ph-5);
+      g.fillStyle=col(D.kinds[k][0]);
+      g.fillRect(i*bw,y-h,Math.max(bw-0.8,1),h);
+      y-=h;
+    }
+  });
+  if(D.marks){
+    g.save(); g.setLineDash([3,3]); g.lineWidth=1; g.font='10px -apple-system,sans-serif';
+    for(const m of D.marks){
+      if(m.t<=tmax*0.01||m.t>=tmax*0.99)continue;
+      const x=m.t/tmax*W;
+      g.strokeStyle=cv('--text-muted'); g.beginPath(); g.moveTo(x,0); g.lineTo(x,ph); g.stroke();
+      g.fillStyle=cv('--text-secondary'); g.fillText('▲ '+m.label,Math.min(W-52,x+3),10);
+    }
+    g.restore();
+  }
+  g.fillStyle=cv('--text-muted'); g.font='10px -apple-system,sans-serif';
+  for(let k=0;k<=4;k++){const t=tmax*k/4,x=Math.min(W-36,Math.max(0,W*k/4-(k?16:0)));g.fillText((t/1000).toFixed(2)+' s',x,H-2)}
+  const r=drag||S.range;
+  if(r){
+    const x0=Math.min(r[0],r[1])/tmax*W, x1=Math.max(r[0],r[1])/tmax*W;
+    g.fillStyle=cv('--sel'); g.fillRect(x0,0,x1-x0,ph);
+    g.strokeStyle=cv('--sel-edge'); g.lineWidth=1.5;
+    g.beginPath(); g.moveTo(x0+.5,0); g.lineTo(x0+.5,ph); g.moveTo(x1-.5,0); g.lineTo(x1-.5,ph); g.stroke();
+  }
+  if(tlHoverT!==null&&!drag){
+    const x=tlHoverT/tmax*W;
+    g.strokeStyle=cv('--text-secondary'); g.lineWidth=1;
+    g.beginPath(); g.moveTo(x,0); g.lineTo(x,ph); g.stroke();
+  }
+  if(S.range){
+    $('tlrange').innerHTML=`<span class="range-pill">${(S.range[0]/1000).toFixed(2)}–${(S.range[1]/1000).toFixed(2)} s (${((S.range[1]-S.range[0])/1000).toFixed(2)} s)<button id="clrrange" title="Clear time range">×</button></span>`;
+    $('clrrange').onclick=()=>{S.range=null;draw()};
+  }else $('tlrange').innerHTML='';
+  $('tlinfo').textContent=(S.sel>=0?`highlighting ${fname(S.sel)}`:query?'highlighting search matches':'drag to select range');
+}
 const tAt=e=>{const r=tl.getBoundingClientRect();return Math.max(0,Math.min(tmax,(e.clientX-r.left)/r.width*tmax))};
 tl.onmousedown=e=>{const t=tAt(e);drag=[t,t];drawTimeline()};
 addEventListener('mousemove',e=>{if(drag){drag[1]=tAt(e);drawTimeline()}});
 addEventListener('mouseup',()=>{if(!drag)return;const a=Math.min(...drag),b=Math.max(...drag);drag=null;S.range=(b-a)>tmax/400?[a,b]:S.range;draw()});
 tl.ondblclick=()=>{S.range=null;draw()};
-tl.onmousemove=e=>{if(!drag)showTip(e,`<span>${(tAt(e)/1000).toFixed(3)} s · drag to select a range</span>`)};
-tl.onmouseleave=()=>tip.style.display='none';
+tl.onmousemove=e=>{
+  if(drag)return;
+  tlHoverT=tAt(e); drawTimeline();
+  const bi=Math.min(tlNb-1,Math.floor(tlHoverT/tmax*tlNb)), b=tlBins[bi];
+  let tot=0; if(b)for(const v of b)tot+=v;
+  const focusNote=S.sel>=0&&b?(() => {
+    const fk=KIND[F[S.sel][1]]; const on=b[fk]||0;
+    return ` · ${fname(S.sel)}: ${tot?(100*on/tot).toFixed(0):0}%`;
+  })():'';
+  showTip(e,`<b>${(tlHoverT/1000).toFixed(3)} s</b><div class="tmeta">${(tot*(D.step||1)).toLocaleString()} samples in slice${esc(focusNote)} · drag to zoom time</div>`);
+};
+tl.onmouseleave=()=>{tlHoverT=null;tip.style.display='none';drawTimeline()};
 
-// ---- function statistics over the selection
-function fstats(cnt){const STK=stacksOf(),self=new Float64Array(F.length),total=new Float64Array(F.length);
- for(let s=0;s<cnt.length;s++){const n=cnt[s];if(!n)continue;const st=STK[s];self[st[st.length-1]]+=n;
-  const seen=new Set();for(let i=1;i<st.length;i++){const f=st[i];if(!seen.has(f)){seen.add(f);total[f]+=n}}}
- return {self,total}}
-function drawTable(cnt,tot){const {self,total}=fstats(cnt);const rows=[];
- for(let f=0;f<F.length;f++){if(!total[f]||F[f][1]==='task')continue;const nm=fname(f);if(query&&!match(nm))continue;rows.push([f,nm,self[f],total[f]])}
- rows.sort((a,b)=>S.sortK==='n'?S.sortDir*a[1].localeCompare(b[1]):S.sortDir*((S.sortK==='s'?a[2]-b[2]:a[3]-b[3])||(a[3]-b[3])));
- const t=tot||1;
- $('ftable').querySelector('tbody').innerHTML=rows.slice(0,500).map(r=>`<tr class="click${r[0]===S.sel?' on':''}" data-f="${r[0]}">`+
-  `<td><i style="background:${col(F[r[0]][1])}"></i>${esc(r[1])}</td>`+
-  `<td class="n">${r[2]?(100*r[2]/t).toFixed(1)+'%':''}<span class="meter" style="width:${Math.round(44*r[2]/t)}px"></span></td>`+
-  `<td class="n">${(100*r[3]/t).toFixed(1)}%</td></tr>`).join('');
- for(const th of document.querySelectorAll('#ftable th'))th.textContent=th.textContent.replace(/ [▲▼]$/,'')+(th.dataset.k===S.sortK?(S.sortDir<0?' ▼':' ▲'):'')}
-$('ftable').onclick=e=>{const th=e.target.closest('th');if(th){const k=th.dataset.k;S.sortDir=k===S.sortK?-S.sortDir:(k==='n'?1:-1);S.sortK=k;draw();return}
- const tr=e.target.closest('tr[data-f]');if(tr)select(+tr.dataset.f)};
+function fstats(cnt){
+  const STK=stacksOf(),self=new Float64Array(F.length),total=new Float64Array(F.length);
+  for(let s=0;s<cnt.length;s++){
+    const n=cnt[s]; if(!n)continue;
+    const st=STK[s]; self[st[st.length-1]]+=n;
+    const seen=new Set();
+    for(let i=1;i<st.length;i++){const f=st[i];if(!seen.has(f)){seen.add(f);total[f]+=n}}
+  }
+  return {self,total};
+}
+function drawTable(cnt,tot){
+  const {self,total}=fstats(cnt); const rows=[];
+  for(let f=0;f<F.length;f++){
+    if(!total[f]||F[f][1]==='task')continue;
+    const nm=fname(f); if(query&&!match(nm))continue;
+    rows.push([f,nm,self[f],total[f]]);
+  }
+  rows.sort((a,b)=>S.sortK==='n'?S.sortDir*a[1].localeCompare(b[1]):S.sortDir*((S.sortK==='s'?a[2]-b[2]:a[3]-b[3])||(a[3]-b[3])));
+  lastRows=rows.slice(0,500);
+  $('fcount').textContent=`${rows.length}`;
+  const t=tot||1, maxSelf=Math.max(1,...rows.map(r=>r[2]));
+  $('ftable').querySelector('tbody').innerHTML=lastRows.map(r=>{
+    const sp=100*r[2]/t, tp=100*r[3]/t, bw=Math.round(88*r[2]/maxSelf);
+    return `<tr class="click${r[0]===S.sel?' on':''}" data-f="${r[0]}" title="${esc(r[1])}\nSelf: ${sp.toFixed(1)}% (${fmtTime(r[2])})\nTotal: ${tp.toFixed(1)}% (${fmtTime(r[3])})">`+
+      `<td class="fn"><i style="background:${frameCol(F[r[0]][1],r[1])}"></i>${esc(r[1])}</td>`+
+      `<td class="n self-cell">${r[2]?`<span class="bar-bg" style="width:${bw}%"></span><span class="bar-val">${sp.toFixed(1)}%</span>`:'<span class="hint">—</span>'}</td>`+
+      `<td class="n">${tp.toFixed(1)}%</td></tr>`;
+  }).join('');
+  for(const th of document.querySelectorAll('#ftable th'))
+    th.textContent=th.textContent.replace(/ [▲▼]$/,'')+(th.dataset.k===S.sortK?(S.sortDir<0?' ▼':' ▲'):'');
+}
+$('ftable').onclick=e=>{
+  const th=e.target.closest('th');
+  if(th){const k=th.dataset.k;S.sortDir=k===S.sortK?-S.sortDir:(k==='n'?1:-1);S.sortK=k;draw();return}
+  const tr=e.target.closest('tr[data-f]'); if(tr)select(+tr.dataset.f);
+};
 
-// ---- the selected function: numbers, callers, callees, code
-function srcTable(c){const rows=[];let mx=1,tot=0;for(const f of c.src)for(const v of Object.values(f.hits)){mx=Math.max(mx,v);tot+=v}
- let hot=null,hv=-1;for(const f of c.src)for(const [k,v] of Object.entries(f.hits))if(v>hv){hv=v;hot=f.file+':'+k}
- for(const f of c.src){rows.push(`<tr class="src"><td colspan="4">${esc(f.file)}</td></tr>`);
-  f.text.forEach((t,i)=>{const ln=f.first+i,n=f.hits[ln]||0,id=f.file+':'+ln;
-   rows.push(`<tr class="${n&&n>=mx*0.25?'hot':''}" ${id===hot?'id="hotins"':''}><td class="o">${ln}</td>`+
-    `<td class="h">${n?`<span style="width:${Math.max(2,Math.round(64*n/mx))}px"></span>`:''}</td>`+
-    `<td class="c">${n?n+' · '+(100*n/(tot||1)).toFixed(1)+'%':''}</td><td>${esc(t)}</td></tr>`)})}
- return rows.join('')}
-function srcText(c,where){if(!c.src||!where)return '';const i=where.lastIndexOf(':'),file=where.slice(0,i),ln=+where.slice(i+1);
- for(const f of c.src)if(f.file===file&&ln>=f.first&&ln<f.first+f.text.length)return f.text[ln-f.first].trim();return ''}
-function insTable(c,mixed){const mx=Math.max(1,...c.ins.map(r=>r[2])),tot=c.ins.reduce((a,r)=>a+r[2],0)||1;let last=null,hot=-1,hv=-1;
- c.ins.forEach((r,i)=>{if(r[2]>hv){hv=r[2];hot=i}});
- return c.ins.map((r,i)=>{let s='';if(r[3]&&r[3]!==last){last=r[3];const txt=mixed?srcText(c,r[3]):'';
-   s=`<tr class="src"><td colspan="4">${esc(r[3])}${txt?'   <span style="font-style:normal;font-family:Menlo,Consolas,monospace">'+esc(txt)+'</span>':''}</td></tr>`}
-  return s+`<tr class="${r[2]&&r[2]>=mx*0.25?'hot':''}" ${i===hot?'id="hotins"':''}><td class="o">${esc(r[0])}</td>`+
-   `<td class="h">${r[2]?`<span style="width:${Math.max(2,Math.round(64*r[2]/mx))}px"></span>`:''}</td>`+
-   `<td class="c">${r[2]?r[2]+' · '+(100*r[2]/tot).toFixed(1)+'%':''}</td><td>${esc(r[1])}</td></tr>`}).join('')}
-function codeHtml(name){const c=D.code&&D.code[name];if(!c)return '';
- const has=!!(c.src&&c.src.length);let v=S.code;if(!has&&v!=='ins')v='ins';
- const seg=has?`<span class="seg" id="cview">`+[['src','Source'],['mix','Mixed'],['ins','Instructions']].map(([k,l])=>
-   `<button data-v="${k}" class="${v===k?'on':''}">${l}</button>`).join('')+`</span>`:'';
- const what=v==='src'?'samples per source line':`${c.ins.length} instructions${c.trunc?' (around the hottest)':''}, samples on each`;
- return `<div class="ph" style="margin-top:6px"><b>Code</b><span>${what}; hottest highlighted</span>${seg}</div>`+
-  `<div class="code"><table>${v==='src'?srcTable(c):insTable(c,v==='mix')}</table></div>`}
-function drawDetail(cnt,tot){const el=$('detail');
- if(S.sel<0){el.innerHTML='<div class="none">Click a function in the graph or the table to see who calls it, what it calls, its self and total time and, for the program\'s own code, where in it the time goes.</div>';return}
- const STK=stacksOf();let self=0,total=0;const callers=new Map(),callees=new Map();
- for(let s=0;s<cnt.length;s++){const n=cnt[s];if(!n)continue;const st=STK[s];const i=st.indexOf(S.sel);if(i<0)continue;total+=n;
-  if(st[st.length-1]===S.sel)self+=n;if(i<st.length-1)callees.set(st[i+1],(callees.get(st[i+1])||0)+n);
-  if(i>0)callers.set(st[i-1],(callers.get(st[i-1])||0)+n)}
- const t=tot||1,fr=F[S.sel];
- const list=(m,title)=>{const r=[...m.entries()].sort((a,b)=>b[1]-a[1]).slice(0,10);
-  return `<table class="mini"><thead><tr><th>${title}</th><th class="n">share</th></tr></thead><tbody>`+
-   (r.length?r.map(([f,n])=>`<tr class="click" data-f="${f}"><td><i style="background:${col(F[f][1])}"></i>${esc(fname(f))}</td>`+
-   `<td class="n">${(100*n/(total||1)).toFixed(1)}%</td></tr>`).join(''):`<tr><td class="hint" style="font-family:inherit">none</td><td></td></tr>`)+'</tbody></table>'};
- const noStacks=!D.stacked;
- el.innerHTML=`<h2>${esc(fr[0])}</h2><div class="meta">${esc(fr[2]||'')} · ${esc(D.kinds[KIND[fr[1]]][1])}</div>`+
-  `<div class="kv"><div><span>total</span><b>${(100*total/t).toFixed(1)}%</b> <span>${total} samples</span></div>`+
-  `<div><span>self</span><b>${(100*self/t).toFixed(1)}%</b> <span>${self} samples</span></div></div>`+
-  (noStacks?'<div class="hint">This profile has no call stacks: run Geiger with CALLS= or CALLSCAN= to see callers and callees.</div>':
-   `<div class="two"><div>${list(callers,'called by')}</div><div>${list(callees,'calls')}</div></div>`)+
-  (S.mod?'':codeHtml(fr[0]));
- const h=document.getElementById('hotins');if(h){const box=h.closest('.code');box.scrollTop=h.offsetTop-box.clientHeight/3}}
-$('detail').onclick=e=>{const b=e.target.closest('#cview button');if(b){S.code=b.dataset.v;draw();return}
- const tr=e.target.closest('tr[data-f]');if(tr)select(+tr.dataset.f)};
+function dedentLines(lines){
+  let min=Infinity;
+  for(const l of lines){if(!l.trim())continue; const m=l.match(/^[ \t]*/)[0].length; if(m<min)min=m}
+  if(!isFinite(min)||min===0)return lines;
+  return lines.map(l=>l.slice(min));
+}
+function tintAsm(text){
+  const parts=text.split(/(;.*$)/);
+  let main=esc(parts[0]);
+  const cmt=parts[1]?`<span class="asm-cmt">${esc(parts[1])}</span>`:'';
+  main=main.replace(/^([a-z0-9.]+)/i,'<span class="asm-op">$1</span>');
+  main=main.replace(/(#-?(?:0x|\$)?[0-9a-f]+)/gi,'<span class="asm-imm">$1</span>');
+  main=main.replace(/\b(fp[0-7]|[da][0-7]|sp|pc|ccr|sr)\b/gi,'<span class="asm-reg">$1</span>');
+  return main+cmt;
+}
+function heatClass(n,mx){if(!n)return '';const r=n/mx;return r>=0.25?'hot3':r>=0.08?'hot2':'hot1'}
 
-// ---- state in the address, so a view can be bookmarked or sent
-function save(){const st={r:S.range&&S.range.map(x=>+x.toFixed(1)),t:S.task>=0?fname(S.task):undefined,i:S.idle?undefined:0,
-  m:S.mod?1:undefined,v:S.mode!=='flame'?S.mode:undefined,q:S.q||undefined,z:S.zoom.length?S.zoom.map(fname):undefined,
-  s:S.sel>=0?fname(S.sel):undefined,c:S.code!=='src'?S.code:undefined};history.replaceState(null,'','#'+encodeURIComponent(JSON.stringify(st)))}
-function load(){if(location.hash.length<2)return false;try{const st=JSON.parse(decodeURIComponent(location.hash.slice(1)));
- const byName=n=>{const i=F.findIndex(f=>f[0]===n);return i};S.mod=!!st.m;S.idle=st.i!==0;S.mode=st.v||'flame';
- S.range=st.r||null;S.task=st.t?byName(st.t):-1;setQuery(st.q||'');S.zoom=(st.z||[]).map(byName).filter(x=>x>=0);
- S.sel=st.s?byName(st.s):-1;S.code=st.c||'src';return true}catch(_){return false}}
+function srcTable(c){
+  const rows=[]; let mx=1, tot=0, hotCount=0;
+  for(const f of c.src)for(const v of Object.values(f.hits)){mx=Math.max(mx,v);tot+=v}
+  for(const f of c.src){
+    const clean=dedentLines(f.text);
+    rows.push(`<tr class="src-hdr"><td colspan="4"><b>${esc(f.file)}</b></td></tr>`);
+    clean.forEach((t,i)=>{
+      const ln=f.first+i, n=f.hits[ln]||0, hc=heatClass(n,mx);
+      const isHot=n>0&&n>=mx*0.12; if(isHot)hotCount++;
+      rows.push(`<tr class="${hc}"${isHot?` data-hot="${n}"`:''}><td class="o">${ln}</td>`+
+        `<td class="h">${n?`<span style="width:${Math.max(3,Math.round(46*n/mx))}px"></span>`:''}</td>`+
+        `<td class="c">${n?`${(100*n/(tot||1)).toFixed(1)}% · ${fmtTime(n)}`:''}</td>`+
+        `<td class="src-code">${esc(t)}</td></tr>`);
+    });
+  }
+  return {html:rows.join(''),hotCount};
+}
+function srcLookup(c,where){
+  if(!c.src||!where)return {txt:'',hits:0};
+  const i=where.lastIndexOf(':'),file=where.slice(0,i),ln=+where.slice(i+1);
+  for(const f of c.src)if(f.file===file&&ln>=f.first&&ln<f.first+f.text.length)
+    return {txt:f.text[ln-f.first].trim(),hits:f.hits[ln]||0};
+  return {txt:'',hits:0};
+}
+function insTable(c,mixed){
+  const mx=Math.max(1,...c.ins.map(r=>r[2])), tot=c.ins.reduce((a,r)=>a+r[2],0)||1;
+  let last=null, hotCount=0;
+  const html=c.ins.map(r=>{
+    let hdr='';
+    if(r[3]&&r[3]!==last){
+      last=r[3];
+      if(mixed){
+        const sl=srcLookup(c,r[3]);
+        const share=sl.hits?` <span style="color:var(--heat);font-weight:600;margin-left:6px">${(100*sl.hits/tot).toFixed(1)}%</span>`:'';
+        hdr=`<tr class="src-hdr"><td colspan="4"><span>${esc(r[3])}</span>${share}${sl.txt?`<span class="src-snippet">${esc(sl.txt)}</span>`:''}</td></tr>`;
+      }
+    }
+    const hc=heatClass(r[2],mx), isHot=r[2]>0&&r[2]>=mx*0.12;
+    if(isHot)hotCount++;
+    return hdr+`<tr class="${hc}"${isHot?` data-hot="${r[2]}"`:''}><td class="o">${esc(r[0])}</td>`+
+      `<td class="h">${r[2]?`<span style="width:${Math.max(3,Math.round(46*r[2]/mx))}px"></span>`:''}</td>`+
+      `<td class="c">${r[2]?`${(100*r[2]/tot).toFixed(1)}% · ${fmtTime(r[2])}`:''}</td>`+
+      `<td class="src-code">${tintAsm(r[1])}</td></tr>`;
+  }).join('');
+  return {html,hotCount};
+}
 
-// ---- wiring
-function draw(){drawFlame();const {cnt,tot}=selected();drawTimeline();drawTable(cnt,tot);drawDetail(cnt,tot);
- $('q').value=S.q;$('idle').checked=S.idle;$('bymod').checked=S.mod;$('task').value=S.task;
- for(const [id,v] of [['vflame','flame'],['vice','icicle'],['vinv','inverted']])$(id).classList.toggle('on',v===S.mode);save()}
-function select(f){S.sel=f;draw()}
+function jumpHot(delta){
+  const box=document.querySelector('.code-wrap'); if(!box)return;
+  const hots=[...box.querySelectorAll('tr[data-hot]')]; if(!hots.length)return;
+  hots.forEach(tr=>tr.classList.remove('active-hot'));
+  hotIdx=(hotIdx+delta+hots.length)%hots.length;
+  const tr=hots[hotIdx]; tr.classList.add('active-hot');
+  box.scrollTop=Math.max(0,tr.offsetTop-box.clientHeight/3);
+  const lbl=$('hotpos'); if(lbl)lbl.textContent=`${hotIdx+1}/${hots.length}`;
+}
+function zoomToFunction(f){
+  const STK=stacksOf(), {cnt}=selected(); let bestSt=null, bestN=-1;
+  for(let s=0;s<cnt.length;s++){
+    if(cnt[s]<=bestN)continue;
+    let st=STK[s]; if(S.mode==='inverted')st=st.slice(1).reverse();
+    if(st.includes(f)){bestN=cnt[s];bestSt=st}
+  }
+  if(!bestSt)return;
+  S.zoom=bestSt.slice(0,bestSt.indexOf(f)+1); draw();
+}
+
+function drawDetail(cnt,tot){
+  const el=$('detail');
+  if(S.sel<0){
+    el.innerHTML='<div class="empty-state">Select a function in the table or flame graph to inspect its callers, callees, and annotated source / 68k assembly.</div>';
+    return;
+  }
+  const STK=stacksOf(); let self=0, total=0;
+  const callers=new Map(), callees=new Map();
+  for(let s=0;s<cnt.length;s++){
+    const n=cnt[s]; if(!n)continue;
+    const st=STK[s];
+    if(!st.includes(S.sel))continue;
+    total+=n;
+    if(st[st.length-1]===S.sel)self+=n;
+    const seenCaller=new Set(), seenCallee=new Set();
+    for(let i=0;i<st.length;i++){
+      if(st[i]!==S.sel)continue;
+      if(i>0&&!seenCaller.has(st[i-1])){seenCaller.add(st[i-1]);callers.set(st[i-1],(callers.get(st[i-1])||0)+n)}
+      if(i<st.length-1&&!seenCallee.has(st[i+1])){seenCallee.add(st[i+1]);callees.set(st[i+1],(callees.get(st[i+1])||0)+n)}
+    }
+  }
+  const t=tot||1, fr=F[S.sel], c=D.code&&D.code[fr[0]];
+  const list=(m,title)=>{
+    const all=[...m.entries()].sort((a,b)=>b[1]-a[1]);
+    const cap=showAllCalls?12:4, rows=all.slice(0,cap);
+    const more=all.length>cap?`<a class="hint" id="morecalls" style="cursor:pointer;text-decoration:underline">+${all.length-cap} more</a>`:'';
+    return `<div class="calls-col"><div class="calls-hdr"><span>${title}</span>${more}</div><table class="mini"><tbody>`+
+      (rows.length?rows.map(([f,n])=>`<tr class="click" data-f="${f}"><td><i style="background:${frameCol(F[f][1],fname(f))}"></i>${esc(fname(f))}</td>`+
+        `<td class="n">${(100*n/(total||1)).toFixed(1)}%</td></tr>`).join('')
+        :`<tr><td class="hint" style="font-family:inherit">none</td></tr>`)+'</tbody></table></div>';
+  };
+  let codeSection='';
+  if(!S.mod&&c){
+    const has=!!(c.src&&c.src.length); let v=S.code; if(!has&&v!=='ins')v='ins';
+    const rendered=v==='src'?srcTable(c):insTable(c,v==='mix');
+    const seg=has?`<span class="seg" id="cview">`+[['src','Source'],['mix','Mixed'],['ins','68k ASM']].map(([k,l])=>
+      `<button data-v="${k}" class="${v===k?'on':''}">${l}</button>`).join('')+`</span>`:`<span class="hint">68k ASM</span>`;
+    const hotNav=rendered.hotCount?`<span class="bar-group" style="gap:4px"><span class="hint">Hot:</span>`+
+      `<button class="btn xs" id="hprev" title="Previous hotspot (p)">↑</button>`+
+      `<span class="hint" id="hotpos" style="font-variant-numeric:tabular-nums">1/${rendered.hotCount}</span>`+
+      `<button class="btn xs" id="hnext" title="Next hotspot (n)">↓</button></span>`:'';
+    const truncNote=c.trunc?`<span class="hint">(around hottest)</span>`:'';
+    codeSection=`<div class="code-bar"><div class="bar-group">${seg}${hotNav}${truncNote}</div>`+
+      `<div class="bar-group"><button class="btn xs" id="maxcode" title="Expand/restore code pane">${S.codeMax?'↙ Restore':'⤢ Expand'}</button></div></div>`+
+      `<div class="code-wrap"><table class="code-tbl">${rendered.html}</table></div>`;
+  }else if(!S.mod){
+    codeSection=`<div class="empty-state">No disassembly attached for <code>${esc(fr[0])}</code>.</div>`;
+  }
+  const restoreBtn=S.codeMax&&!c?`<button class="btn xs" id="maxcode">↙ Restore</button>`:'';
+  el.innerHTML=
+    `<div class="det-head"><div class="det-title">`+
+      `<h2><i style="background:${frameCol(fr[1],fr[0])}"></i>${esc(fr[0])}</h2>`+
+      `<div class="det-meta">${esc(fr[2]||'')} · ${esc(D.kinds[KIND[fr[1]]][1])}</div></div>`+
+      `<div class="det-kpis">`+
+        `<div class="kpi"><span class="lbl">Self</span><span class="val">${(100*self/t).toFixed(1)}%</span><span class="sub">${fmtTime(self)} · ${(self*(D.step||1)).toLocaleString()}</span></div>`+
+        `<div class="kpi"><span class="lbl">Total</span><span class="val">${(100*total/t).toFixed(1)}%</span><span class="sub">${fmtTime(total)} · ${(total*(D.step||1)).toLocaleString()}</span></div>`+
+        `<button class="btn xs" id="zoomfn" title="Zoom flame graph into this function">Zoom</button>${restoreBtn}`+
+      `</div></div>`+
+    (D.stacked?`<div class="calls-strip">${list(callers,'Called by')}${list(callees,'Calls')}</div>`
+      :`<div class="hint" style="padding:6px 12px;border-bottom:1px solid var(--rule);background:var(--surface-0)">No call stacks in this profile — run Geiger with <code>CALLS=</code> or <code>CALLSCAN=</code> for callers and callees.</div>`)+
+    codeSection;
+
+  const zf=$('zoomfn'); if(zf)zf.onclick=()=>zoomToFunction(S.sel);
+  const mc=$('maxcode'); if(mc)mc.onclick=()=>{S.codeMax=!S.codeMax;$('workbench').classList.toggle('code-max',S.codeMax);draw()};
+  const hp=$('hprev'), hn=$('hnext');
+  if(hp)hp.onclick=()=>jumpHot(-1);
+  if(hn)hn.onclick=()=>jumpHot(1);
+  const more=$('morecalls'); if(more)more.onclick=()=>{showAllCalls=true;drawDetail(cnt,tot)};
+  const box=document.querySelector('.code-wrap');
+  if(box){
+    const hots=[...box.querySelectorAll('tr[data-hot]')];
+    let bestI=0, bestV=-1;
+    hots.forEach((tr,i)=>{const v=+tr.dataset.hot;if(v>bestV){bestV=v;bestI=i}});
+    hotIdx=bestI; jumpHot(0);
+  }
+}
+$('detail').onclick=e=>{
+  const b=e.target.closest('#cview button'); if(b){S.code=b.dataset.v;draw();return}
+  const tr=e.target.closest('tr[data-f]'); if(tr)select(+tr.dataset.f);
+};
+
+(function initSplitter(){
+  const sp=$('hsplit'), box=$('fgscroll'); let y0=0, h0=0;
+  sp.onmousedown=e=>{y0=e.clientY;h0=box.clientHeight;sp.classList.add('drag');e.preventDefault();
+    const mv=ev=>{box.style.maxHeight=Math.max(80,Math.min(520,h0+ev.clientY-y0))+'px'};
+    const up=()=>{sp.classList.remove('drag');removeEventListener('mousemove',mv);removeEventListener('mouseup',up)};
+    addEventListener('mousemove',mv); addEventListener('mouseup',up);
+  };
+})();
+$('tlcol').onclick=()=>{$('tlpanel').classList.toggle('collapsed');$('tlcol').textContent=$('tlpanel').classList.contains('collapsed')?'▸':'▾'};
+$('fgcol').onclick=()=>{$('fgpanel').classList.toggle('collapsed');$('fgcol').textContent=$('fgpanel').classList.contains('collapsed')?'▸':'▾'};
+
+const themes=['auto','dark','light'];
+function applyTheme(t){
+  if(t==='auto')document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme',t);
+  $('themebtn').textContent=t==='dark'?'☾ Dark':t==='light'?'☀ Light':'◐ Auto';
+  shadeCache.clear(); draw();
+}
+$('themebtn').onclick=()=>{
+  const cur=document.documentElement.getAttribute('data-theme')||'auto';
+  applyTheme(themes[(themes.indexOf(cur)+1)%themes.length]);
+};
+
+function save(){
+  const st={r:S.range&&S.range.map(x=>+x.toFixed(1)),t:S.task>=0?fname(S.task):undefined,i:S.idle?undefined:0,
+    m:S.mod?1:undefined,v:S.mode!=='flame'?S.mode:undefined,q:S.q||undefined,z:S.zoom.length?S.zoom.map(fname):undefined,
+    s:S.sel>=0?fname(S.sel):undefined,c:S.code!=='src'?S.code:undefined,k:S.cat||undefined};
+  history.replaceState(null,'','#'+encodeURIComponent(JSON.stringify(st)));
+}
+function load(){
+  if(location.hash.length<2)return false;
+  try{
+    const st=JSON.parse(decodeURIComponent(location.hash.slice(1)));
+    const byName=n=>F.findIndex(f=>f[0]===n);
+    S.mod=!!st.m; S.idle=st.i!==0; S.mode=st.v||'flame'; S.range=st.r||null;
+    S.task=st.t?byName(st.t):-1; setQuery(st.q||'');
+    S.zoom=(st.z||[]).map(byName).filter(x=>x>=0);
+    S.sel=st.s?byName(st.s):-1; S.code=st.c||'src'; S.cat=st.k||null;
+    return true;
+  }catch(_){return false}
+}
+
+function draw(){
+  drawLegend(); updateResetBtn(); drawFlame();
+  const {cnt,tot}=selected(); drawTimeline(); drawTable(cnt,tot); drawDetail(cnt,tot);
+  $('q').value=S.q; $('idle').checked=S.idle; $('bymod').checked=S.mod; $('task').value=S.task;
+  for(const [id,v] of [['vflame','flame'],['vice','icicle'],['vinv','inverted']])$(id).classList.toggle('on',v===S.mode);
+  save();
+}
+function select(f){S.sel=f; showAllCalls=false; draw()}
 $('q').oninput=e=>{setQuery(e.target.value);draw()};
 $('task').onchange=e=>{S.task=+e.target.value;S.zoom=[];draw()};
 $('idle').onchange=e=>{S.idle=e.target.checked;draw()};
-$('bymod').onchange=e=>{const name=S.sel>=0?fname(S.sel):null;S.mod=e.target.checked;S.zoom=[];
- S.sel=name?(S.mod?modFrame(F.findIndex(f=>f[0]===name)):-1):-1;draw()};
+$('bymod').onchange=e=>{
+  const name=S.sel>=0?fname(S.sel):null; S.mod=e.target.checked; S.zoom=[];
+  S.sel=name?(S.mod?modFrame(F.findIndex(f=>f[0]===name)):-1):-1; draw();
+};
 const setMode=m=>{S.mode=m;S.zoom=[];draw()};
-$('vflame').onclick=()=>setMode('flame');$('vice').onclick=()=>setMode('icicle');$('vinv').onclick=()=>setMode('inverted');
+$('vflame').onclick=()=>setMode('flame'); $('vice').onclick=()=>setMode('icicle'); $('vinv').onclick=()=>setMode('inverted');
 $('helpbtn').onclick=()=>$('help').classList.toggle('on');
-function reset(){S.range=null;S.zoom=[];setQuery('');draw()}
-$('reset').onclick=()=>{reset()};
-addEventListener('keydown',e=>{if(e.target===$('q')){if(e.key==='Escape'){$('q').blur();setQuery('');draw()}return}
- if(e.key==='/'){e.preventDefault();$('q').focus()}else if(e.key==='Escape'){S.zoom.length?S.zoom.pop():reset();draw()}
- else if(e.key==='m'){$('bymod').click()}else if(e.key==='i'){setMode(S.mode==='inverted'?'flame':'inverted')}
- else if(e.key==='?'){$('help').classList.toggle('on')}});
-addEventListener('resize',draw);matchMedia('(prefers-color-scheme: dark)').addEventListener('change',draw);
-if(!load()){const {cnt}=selected();const self=new Float64Array(F.length);
- for(let s=0;s<cnt.length;s++){if(!cnt[s])continue;const st=D.stacks[s];self[st[st.length-1]]+=cnt[s]}
- let best=-1,bv=0;self.forEach((v,f)=>{if(v>bv&&F[f][1]!=='idle'&&F[f][1]!=='task'){bv=v;best=f}});S.sel=best}
+function reset(){S.range=null;S.zoom=[];S.cat=null;S.task=-1;setQuery('');draw()}
+$('reset').onclick=()=>reset();
+
+function stepTable(delta){
+  if(!lastRows.length)return;
+  const idx=lastRows.findIndex(r=>r[0]===S.sel);
+  const next=idx<0?0:Math.max(0,Math.min(lastRows.length-1,idx+delta));
+  select(lastRows[next][0]);
+  const tr=document.querySelector(`#ftable tr[data-f="${lastRows[next][0]}"]`);
+  if(tr)tr.scrollIntoView({block:'nearest'});
+}
+addEventListener('keydown',e=>{
+  if(e.target===$('q')){if(e.key==='Escape'){$('q').blur();setQuery('');draw()}return}
+  if(e.key==='/'){e.preventDefault();$('q').focus()}
+  else if(e.key==='Escape'){if(S.zoom.length){S.zoom.pop();draw()}else reset()}
+  else if(e.key==='m'){$('bymod').click()}
+  else if(e.key==='i'){setMode(S.mode==='inverted'?'flame':'inverted')}
+  else if(e.key==='?'){$('help').classList.toggle('on')}
+  else if(e.key==='ArrowDown'||e.key==='j'){e.preventDefault();stepTable(1)}
+  else if(e.key==='ArrowUp'||e.key==='k'){e.preventDefault();stepTable(-1)}
+  else if(e.key==='n'){jumpHot(1)}
+  else if(e.key==='p'){jumpHot(-1)}
+});
+addEventListener('resize',draw);
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change',()=>{shadeCache.clear();draw()});
+if(!load()){
+  const {cnt}=selected(); const self=new Float64Array(F.length);
+  for(let s=0;s<cnt.length;s++){if(!cnt[s])continue;const st=D.stacks[s];self[st[st.length-1]]+=cnt[s]}
+  let best=-1,bv=0; self.forEach((v,f)=>{if(v>bv&&F[f][1]!=='idle'&&F[f][1]!=='task'){bv=v;best=f}});
+  S.sel=best;
+}
 draw();
 </script></body></html>
 """
@@ -2582,6 +3211,14 @@ def raw_function_code(prof, res, samples, nm, most=60, cap=700, only=None):
     return out
 
 
+def _cpu_label(attnflags):
+    for bit, name in ((0x80, "68060"), (0x08, "68040"), (0x04, "68030"),
+                      (0x02, "68020"), (0x01, "68010")):
+        if attnflags & bit:
+            return name
+    return "68000"
+
+
 def write_html(path, prof, res, samples, times, title, subtitle,
                nm="m68k-amigaos-nm", exe=None, mapfile=None, objdir=".",
                source=True):
@@ -2594,6 +3231,7 @@ def write_html(path, prof, res, samples, times, title, subtitle,
     if len(per) > 300000:               # keep the page light in a browser
         step = (len(per) + 299999) // 300000
         note = "one sample in %d shown" % step
+    t0 = times[0] if times else 0
     fid, frames, sid, stacks, samp, tms = {}, [], {}, [], [], []
     for i in range(0, len(per), step):
         st = []
@@ -2609,7 +3247,26 @@ def write_html(path, prof, res, samples, times, title, subtitle,
             k = sid[st] = len(stacks)
             stacks.append(list(st))
         samp.append(k)
-        tms.append(round(prof.us(times[i]) / 1000.0, 2) if times else i)
+        tms.append(round(prof.us(times[i] - t0) / 1000.0, 2) if times else i)
+    base = getattr(prof, "phase_start", 0)
+    marks = []
+    if times:
+        for idx, label in prof.marks:
+            ri = idx - base
+            if 0 <= ri < len(times):
+                marks.append({"t": round(prof.us(times[ri] - t0) / 1000.0, 2),
+                              "label": label})
+    stack_mode = (("CALLSCAN=%d" if prof.stack_mode == 1 else "CALLS=%d")
+                  % prof.stack_depth if prof.stack_depth else "")
+    ms_per = MODEL.get("run", {}).get("ms_per_sample") or (
+        1000.0 / prof.rate if prof.rate else 1.0)
+    quality = {
+        "unsampled_pct": MODEL.get("quality", {}).get("unsampled_pct", 0.0),
+        "dropped": prof.dropped,
+        "stack_mode": stack_mode,
+        "cpu": _cpu_label(prof.attnflags),
+        "warnings": list(NOTES.items),
+    }
     code = function_code(prof, res, samples, exe, nm, mapfile, objdir,
                          source=source)
     shown = display_names(list({f[0] for f in frames if f[1] != "task"} | set(code)), nm)
@@ -2619,11 +3276,13 @@ def write_html(path, prof, res, samples, times, title, subtitle,
     data = {"frames": frames, "stacks": stacks, "samp": samp, "time": tms,
             "code": code, "stacked": bool(prof.stacks),
             "kinds": [[k, n] for k, n, _l, _d in GRAPH_KINDS],
-            "rate": prof.rate, "note": note}
-    light = "".join("--k-%s:%s;--t-%s:#191919;" % (k, l, k)
+            "rate": prof.rate, "step": step, "msPer": round(ms_per * step, 4),
+            "note": note, "marks": marks, "quality": quality}
+    light = "".join("--k-%s:%s;--t-%s:%s;" % (k, l, k,
+                    "#ffffff" if k in ("program", "library", "kickstart") else "#191919")
                     for k, _n, l, _d in GRAPH_KINDS)
     dark = "".join("--k-%s:%s;--t-%s:%s;" % (k, d, k,
-                   "#efefef" if k in ("task", "idle", "unattributed") else "#191919")
+                   "#efefef" if k in ("task", "idle", "unattributed") else "#0f1419")
                    for k, _n, _l, d in GRAPH_KINDS)
     page = (HTML_PAGE.replace("@@TITLE@@", _esc(title))
             .replace("@@SUB@@", _esc(subtitle))
