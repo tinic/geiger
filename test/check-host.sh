@@ -332,6 +332,28 @@ b2 = gr.emu68_blocks(ins, grain=2)                           # depth 2: the last
 assert ("1e", "20", 2) in [(x["start"], x["end"], x["samples"]) for x in b2], b2
 PY
 
+check "a CALLSCAN too shallow to reach the return address is reported" "$PY" - "$R" <<'PY'
+import json, os, struct, subprocess, sys, tempfile
+R = sys.argv[1]
+def notes(f, exe):
+    p = subprocess.run([sys.executable, R, f, "--exe", "build/" + exe, "--map", "build/%s.map" % exe,
+                        "--objdir", ".", "--allow-stale", "--allow-unresolved", "--json", "-"],
+                       capture_output=True, text=True)
+    return [w["code"] for w in json.loads(p.stdout)["quality"]["warnings"]]
+assert "callscan-shallow" not in notes("scan.prof", "geigerchain-nofp")
+assert "callers-missing" not in notes("chain.prof", "geigerchain")
+# The same profile with every stack word replaced by one that is no return
+# address: what a scan that stops above the return address records.
+src = bytearray(open("scan.prof", "rb").read())
+H = struct.unpack_from(">28L", src, 0); depth = struct.unpack_from(">L", src, 112)[0]
+n = H[5] * depth * 4
+src[len(src) - n:] = struct.pack(">L", 0x40) * (n // 4)
+with tempfile.TemporaryDirectory() as d:
+    f = os.path.join(d, "shallow.prof"); open(f, "wb").write(src)
+    got = notes(f, "geigerchain-nofp")
+    assert "callscan-shallow" in got, got
+PY
+
 # The same checks must reject what is wrong.
 "$PY" -c "
 for l in open('spin.ranges'):

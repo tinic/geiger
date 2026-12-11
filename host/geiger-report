@@ -3698,7 +3698,8 @@ JSON (--json FILE, or - for stdout), schema "geiger-report/1"
                 emulate what the CPU lacks (64-bit MUL/DIV, MOVEP, FPU
                 transcendentals).  In the program's own task, likely
                 emulation: recompile it for the CPU (-m68060).
-  Warning codes: call-targets, refused-*, overflow, lost-audio, rate-dip, odd-frame,
+  Warning codes: callscan-shallow (raise CALLSCAN), callers-missing (no
+  frame pointers: use CALLSCAN), call-targets, refused-*, overflow, lost-audio, rate-dip, odd-frame,
   unsampled-high, lost-frames, beam-mismatch, idle-high, few-samples,
   no-symbols, unattributed, frame-corrected (an older Geiger mistimed an
   NTSC frame; the report corrected it from the samples).
@@ -3750,11 +3751,19 @@ def analyze(prof, res, samples, times, gaps, nm, top=40):
     totals = defaultdict(int)
     callers = defaultdict(lambda: defaultdict(int))
     callees = defaultdict(lambda: defaultdict(int))
+    stacked = uncalled = 0
     if prof.stacks:
         base = getattr(prof, "phase_start", 0)
         for k, (pc, sr, _fmt, _task, _t) in enumerate(samples):
             name, module, halted = res.resolve_sample(pc, sr)
             chain = [] if halted else sample_chain(prof, res, base + k)
+            # In the program, in user mode, with words on the stack: a sample
+            # that should have a caller.  Most of them without one means the
+            # scan stopped short of the return address.
+            if (not halted and not sr & 0x2000 and res.link_time(pc)[0] is not None
+                    and base + k < len(prof.stacks) and any(prof.stacks[base + k])):
+                stacked += 1
+                uncalled += 0 if chain else 1
             path = [res.resolve(w - 2) for w in reversed(chain)]
             for fn, mod in path:
                 modof.setdefault(fn, mod)
@@ -3807,6 +3816,20 @@ def analyze(prof, res, samples, times, gaps, nm, top=40):
     if idle * 2 > total:
         NOTES.add("idle-high", "%.0f%% of samples are the CPU idle; the run "
                   "mostly waited" % (100.0 * idle / total))
+    if stacked >= 100 and uncalled * 2 > stacked:
+        if prof.stack_mode == 1:
+            depth = prof.stack_depth
+            NOTES.add("callscan-shallow",
+                      "%d%% of the program's samples have stack words but no "
+                      "caller: the scan (CALLSCAN=%d) stops short of the return "
+                      "address in functions with large frames; profile again "
+                      "with CALLSCAN=%d"
+                      % (100 * uncalled // stacked, depth, min(64, depth * 2)))
+        else:
+            NOTES.add("callers-missing",
+                      "%d%% of the program's samples have no caller: the code "
+                      "has no frame pointers; profile with CALLSCAN=32 instead "
+                      "of CALLS=" % (100 * uncalled // stacked))
     if total < 500:
         NOTES.add("few-samples", "only %d samples; shares are +-%.0f%% or "
                   "worse" % (total, 100.0 / max(1, total) ** 0.5))
@@ -4586,6 +4609,10 @@ def report(args):
     print()
 
     MODEL.update(analyze(prof, res, samples, times, gaps, args.nm))
+    for note in NOTES.items:
+        if note["code"] in ("callscan-shallow", "callers-missing"):
+            print("!! %s" % note["text"])
+            print()
     MODEL["run"]["phase"] = args.phase or "whole run"
 
     if args.by_module:
