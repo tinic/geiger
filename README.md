@@ -8,7 +8,7 @@ Geiger runs any AmigaOS program (or attaches to a running task, or samples the w
 
 ![Quake on an A1200 with PiStorm, in geiger-report's viewer](doc/viewer.png)
 
-*Quake's timedemo on an A1200 with a PiStorm: 44% of the time in one span drawer, half of that on a float-to-int conversion.*
+*Quake's timedemo on an A1200 with a PiStorm, profiled with `GRAIN=8` so samples land within 8 instructions of the cost: 43% of the time in one span drawer, the largest share of it in the pixel loop (line 123).*
 
 ---
 
