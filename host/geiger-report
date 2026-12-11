@@ -93,6 +93,21 @@ LVO_WINDOW = 12 * 1024
 LVO_NEAR = 256
 
 
+def sibling_tool(nm, name):
+    """The toolchain's other tool beside its nm: m68k-amigaos-nm ->
+    m68k-amigaos-objdump, and the same with .exe on Windows."""
+    return re.sub(r"nm(\.exe)?$", lambda m: name + (m.group(1) or ""), nm,
+                  flags=re.IGNORECASE)
+
+
+def shell_quote(argv):
+    """A command line the reader can paste: cmd's quoting on Windows,
+    POSIX shell quoting elsewhere."""
+    if os.name == "nt":
+        return subprocess.list2cmdline(argv)
+    return " ".join(shlex.quote(a) for a in argv)
+
+
 class InputError(Exception):
     """An input the report cannot use: missing, unreadable, corrupt."""
 
@@ -626,7 +641,7 @@ def parse_map(path):
     """
     out = []
     pending = None
-    with open(path, "r", errors="replace") as fh:
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
         for line in fh:
             if pending is not None:
                 m = MAP_SEC_TAIL.match(line)
@@ -1367,7 +1382,7 @@ def builtin_lvo_names():
         path = os.path.join(os.path.dirname(os.path.realpath(__file__)),
                             "lvo-names.txt")
         if os.path.exists(path):
-            with open(path, "r", errors="replace") as fh:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 for line in fh:
                     f = line.split()
                     if len(f) == 3 and not line.startswith("#"):
@@ -1389,7 +1404,7 @@ def load_lvo_names(ndk, libname):
         for cand in ("%s_lib.i" % stem, "%s.i" % stem):
             path = os.path.join(ndk, "lvo", cand)
             if os.path.exists(path):
-                with open(path, "r", errors="replace") as fh:
+                with open(path, "r", encoding="utf-8", errors="replace") as fh:
                     for line in fh:
                         m = re.match(r"\s*_LVO(\w+)\s+EQU\s+(-\d+)", line)
                         if m:
@@ -1577,7 +1592,7 @@ def check_stacks(prof, res, samples, expects):
 
 
 def write_folded(path, folded):
-    with open(path, "w") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         for stack, n in sorted(folded.items(), key=lambda kv: -kv[1]):
             fh.write("%s %d\n" % (stack, n))
 
@@ -1826,7 +1841,7 @@ def report_lines(prof, res, samples, mapfile, objdir, nm, top):
     offset inside that object is exact; the object's own DWARF line table,
     when it was compiled with -g, turns that into file:line.
     """
-    objdump = re.sub(r"nm$", "objdump", nm)
+    objdump = sibling_tool(nm, "objdump")
     contribs = [c for c in parse_map(mapfile) if c[0] == ".text" and c[3] > 0]
     contribs.sort(key=lambda c: c[2])
     starts = [c[2] for c in contribs]
@@ -2039,7 +2054,7 @@ def write_svg(path, stacks, title):
                      % (x + 3, y + 12, _esc(label)))
         o.append('</g>')
     o.append('</svg>')
-    with open(path, "w") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("\n".join(o))
     return len(rows)
 
@@ -3017,7 +3032,7 @@ def display_names(names, nm):
     out = {n: n for n in names}
     cxx = [n for n in names if n.startswith("__Z")]
     if cxx:
-        filt = re.sub(r"nm$", "c++filt", nm)
+        filt = sibling_tool(nm, "c++filt")
         try:
             # The target's c++filt removes the target's own underscore itself,
             # so it is given the symbol exactly as the linker wrote it.
@@ -3052,7 +3067,7 @@ def function_source(lines, counts, context=3, cap=400):
     out = []
     for path, hits in sorted(per.items(), key=lambda kv: -sum(kv[1].values())):
         try:
-            with open(path, "r", errors="replace") as fh:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 text = fh.read().splitlines()
         except OSError:
             continue
@@ -3095,7 +3110,7 @@ def function_code(prof, res, samples, exe, nm, mapfile=None, objdir=".",
     hot = sorted(per.items(), key=lambda kv: -sum(kv[1].values()))[:most]
     if only is not None:
         hot = [kv for kv in per.items() if kv[0][0] == only]
-    objdump = re.sub(r"nm$", "objdump", nm)
+    objdump = sibling_tool(nm, "objdump")
 
     # Source lines: the object each instruction came from, and its DWARF.
     contribs = [c for c in parse_map(mapfile) if c[0] == ".text" and c[3] > 0] \
@@ -3185,7 +3200,7 @@ def raw_function_code(prof, res, samples, nm, most=60, cap=700, only=None):
     hot = sorted(per.items(), key=lambda kv: -sum(kv[1].values()))[:most]
     if only is not None:
         hot = [kv for kv in per.items() if kv[0][0] == only]
-    objdump = re.sub(r"nm$", "objdump", nm)
+    objdump = sibling_tool(nm, "objdump")
     insn = re.compile(r"^\s*([0-9a-f]+):\s+(?:[0-9a-f]{4} )+\s*(.*)$")
     out = {}
     import tempfile
@@ -3299,7 +3314,7 @@ def write_html(path, prof, res, samples, times, title, subtitle,
             .replace("@@LIGHT@@", light).replace("@@DARK@@", dark)
             .replace("@@DATA@@", json.dumps(data, separators=(",", ":"))
                      .replace("</", "<\\/")))
-    with open(path, "w") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(page)
 
 
@@ -3364,7 +3379,7 @@ def write_trace(path, prof, res, samples, times):
                      "samples": cur["n"]},
         })
 
-    with open(path, "w") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         json.dump({"traceEvents": events, "displayTimeUnit": "ms"}, fh)
     return len(events)
 
@@ -3389,7 +3404,7 @@ def check_contain(prof, res, samples, path):
       the program measured for itself.
     """
     ranges, ms = {}, {}
-    with open(path) as fh:
+    with open(path, encoding="utf-8", errors="replace") as fh:
         for line in fh:
             w = line.split()
             if len(w) == 4 and w[0] == "range":
@@ -3994,7 +4009,7 @@ def print_next(steps, base_len):
         if argv is None:
             print("  * %s" % why)
         else:
-            extra = " ".join(shlex.quote(a) for a in argv[base_len:])
+            extra = shell_quote(argv[base_len:])
             print("  %-28s %s" % (extra, why))
 
 
@@ -4075,6 +4090,13 @@ def main(argv=None):
                          "is; any other is still named by module.")
     ap.epilog = ("New to Geiger?  geiger-report --guide explains the workflow, "
                  "the terms, the pitfalls and the JSON fields.")
+    # A Windows console is often cp1252, and the report prints a few
+    # characters outside it; replace those rather than stop the report.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     args = ap.parse_args(argv)
     # One run's state.  NOTES and MODEL are module-level so that every part
     # of the report can add to them; they start empty for each run, so the
@@ -4112,7 +4134,7 @@ def main(argv=None):
         if args.json == "-":
             sys.stdout.write(text + "\n")
         else:
-            with open(args.json, "w") as fh:
+            with open(args.json, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text + "\n")
             print("wrote %s, the report as JSON (fields: geiger-report --guide)"
                   % args.json)

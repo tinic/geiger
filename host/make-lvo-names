@@ -40,7 +40,7 @@ def parse_sfd(path):
     lib, bias, out = None, 30, []
     alias = False
     proto = ""
-    with open(path, "r", errors="replace") as fh:
+    with open(path, "r", encoding="latin-1") as fh:
         for raw in fh:
             line = raw.strip()
             if not line or (line.startswith("*") and not proto):
@@ -78,7 +78,7 @@ def parse_sfd(path):
 
 def lvo_file(path):
     out = {}
-    with open(path, "r", errors="replace") as fh:
+    with open(path, "r", encoding="latin-1") as fh:
         for line in fh:
             m = re.match(r"\s*_LVO(\w+)\s+EQU\s+-(\d+)", line)
             if m:

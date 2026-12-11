@@ -57,12 +57,12 @@ run() {     # run <tag> <geiger args>: the profile lands in the runner's DH0
 }
 
 HD=$(run geiger-spin "OUT=DH0:spin.prof DH0:geigerspin RANGES=DH0:spin.ranges" | tail -1)
-python3 "$REPORT" "$HD/spin.prof" --nm "$NM" --exe "$BIN/geigerspin" \
+"${PYTHON:-python3}" "$REPORT" "$HD/spin.prof" --nm "$NM" --exe "$BIN/geigerspin" \
     --map "$BIN/geigerspin.map" --objdir "$HERE" --allow-unresolved \
     --contain "$HD/spin.ranges" | tail -1 || fail=1
 
 HD=$(run geiger-chain "CALLS=8 OUT=DH0:chain.prof DH0:geigerchain N=20000" | tail -1)
-python3 "$REPORT" "$HD/chain.prof" --nm "$NM" --exe "$BIN/geigerchain" \
+"${PYTHON:-python3}" "$REPORT" "$HD/chain.prof" --nm "$NM" --exe "$BIN/geigerchain" \
     --map "$BIN/geigerchain.map" --objdir "$HERE" --allow-unresolved \
     --expect-stack 'chain_leaf<chain_mid<chain_outer_a<main' \
     --expect-stack 'chain_leaf<chain_outer_b<main' | grep '^stacks:' || fail=1

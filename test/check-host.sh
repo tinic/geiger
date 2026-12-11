@@ -9,12 +9,14 @@ set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 R="$HERE/../host/geiger-report"
 NM=${NM:-m68k-amigaos-nm}
+# python3 on Linux and macOS; a Windows install is usually just "python".
+PY=${PYTHON:-$(command -v python3 || command -v python || echo python3)}
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 cd "$HERE/data/a3000"
 # --allow-unresolved: the maps name the toolchain's own start-up code and libnix
 # members by absolute paths on the machine they were linked on.
-G="python3 $R --nm $NM --allow-stale --allow-unresolved"
+G="$PY $R --nm $NM --allow-stale --allow-unresolved"
 fail=0
 check() {   # check <label> <command...>: the command must succeed
     label=$1; shift
@@ -35,9 +37,9 @@ check "scanned stacks without frame pointers (CALLSCAN=24)" \
 check "every output is written" \
     $G chain.prof --exe build/geigerchain --map build/geigerchain.map --objdir . \
         --html "$OUT/p.html" --svg "$OUT/p.svg" --folded "$OUT/p.folded" --trace "$OUT/p.json"
-check "the page carries the profile and the code view" python3 - "$OUT/p.html" <<'PY'
+check "the page carries the profile and the code view" "$PY" - "$OUT/p.html" <<'PY'
 import json, re, sys
-page = open(sys.argv[1]).read()
+page = open(sys.argv[1], encoding="utf-8").read()
 data = json.loads(re.search(r"const D=(\{.*?\});\s*//", page, re.S).group(1))
 names = {f[0] for f in data["frames"]}
 assert {"chain_leaf", "chain_mid", "chain_outer_a", "chain_outer_b", "main"} <= names, names
@@ -46,23 +48,29 @@ assert "chain_leaf" in data["code"] and any(r[2] for r in data["code"]["chain_le
 PY
 # The page in a real browser: clicks, keys, search, the timeline, the address.
 CHROME=${CHROME:-$(command -v chromium || command -v chromium-browser || command -v google-chrome || command -v google-chrome-stable || true)}
-[ -z "$CHROME" ] && [ -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ] && \
-    CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+for c in "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+         "/c/Program Files/Google/Chrome/Application/chrome.exe" \
+         "/c/Program Files (x86)/Google/Chrome/Application/chrome.exe"; do
+    [ -z "$CHROME" ] && [ -f "$c" ] && CHROME=$c
+done
+winpath() {   # Node and Chrome on Windows take C:\ paths, not MSYS ones
+    if command -v cygpath > /dev/null; then cygpath -w "$1"; else echo "$1"; fi
+}
 if [ -n "$CHROME" ] && command -v node > /dev/null; then
     check "the page works in a browser (headless Chrome)" \
-        node "$HERE/viewer-test.mjs" "$CHROME" "$OUT/p.html" chain_leaf
+        node "$(winpath "$HERE/viewer-test.mjs")" "$(winpath "$CHROME")" "$(winpath "$OUT/p.html")" chain_leaf
 else
     echo "skip the page works in a browser (no node, or no Chrome; CHROME=path)"
 fi
-check "the SVG, folded stacks and trace are well formed" python3 - "$OUT" <<'PY'
+check "the SVG, folded stacks and trace are well formed" "$PY" - "$OUT" <<'PY'
 import json, sys
 d = sys.argv[1]
-assert open(d + "/p.svg").read().startswith("<svg")
-lines = open(d + "/p.folded").read().splitlines()
+assert open(d + "/p.svg", encoding="utf-8").read().startswith("<svg")
+lines = open(d + "/p.folded", encoding="utf-8").read().splitlines()
 assert any(l.rsplit(" ", 1)[0].endswith("_chain_outer_a;_chain_mid;_chain_leaf") for l in lines), lines[:3]
-json.load(open(d + "/p.json"))
+json.load(open(d + "/p.json", encoding="utf-8"))
 PY
-check "library names from the built-in table" python3 - "$HERE/../host/lvo-names.txt" <<'PY'
+check "library names from the built-in table" "$PY" - "$HERE/../host/lvo-names.txt" <<'PY'
 import sys
 t = {(l.split()[0], int(l.split()[1])): l.split()[2] for l in open(sys.argv[1]) if not l.startswith("#")}
 for k, v in {("exec.library", 516): "RawPutChar", ("exec.library", 426): "SumLibrary",
@@ -72,10 +80,10 @@ for k, v in {("exec.library", 516): "RawPutChar", ("exec.library", 426): "SumLib
 PY
 
 # For agents: the guide, JSON, one function, a diff.
-check "--guide explains the JSON fields" sh -c "python3 $R --guide | grep -q 'geiger-report/1'"
+check "--guide explains the JSON fields" sh -c "$PY $R --guide | grep -q 'geiger-report/1'"
 $G chain.prof --exe build/geigerchain --map build/geigerchain.map --objdir . \
     --json - --function chain_mid --diff chain.prof > "$OUT/r.json" 2>"$OUT/r.txt" || true
-check "--json carries the ranking, call graph, function, diff and next steps" python3 - "$OUT/r.json" <<'PY'
+check "--json carries the ranking, call graph, function, diff and next steps" "$PY" - "$OUT/r.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["schema"] == "geiger-report/1" and d["status"] == "ok" and d["exit_code"] == 0, d.get("status")
@@ -90,9 +98,9 @@ PY
 check "the text report ends with the next steps" grep -q "^next: the same command" "$OUT/r.txt"
 refuse "--function with no such function fails" \
     $G chain.prof --exe build/geigerchain --map build/geigerchain.map --objdir . --function no_such_fn
-python3 $R --nm $NM chain.prof --exe build/geigerspin --map build/geigerspin.map --objdir . \
+"$PY" $R --nm $NM chain.prof --exe build/geigerspin --map build/geigerspin.map --objdir . \
     --allow-stale --json - > "$OUT/refused.json" 2>/dev/null || true
-check "a refusal is still valid JSON, with its reason" python3 - "$OUT/refused.json" <<'PY'
+check "a refusal is still valid JSON, with its reason" "$PY" - "$OUT/refused.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["status"] == "refused" and d["exit_code"] == 2, d
@@ -100,7 +108,7 @@ assert d["quality"]["warnings"][-1]["code"].startswith("refused-"), d["quality"]
 PY
 $G chain.prof --exe build/geigerchain --map build/geigerchain.map --objdir . \
     --timeline 4 --json "$OUT/t.json" > /dev/null 2>&1 || true
-check "--timeline slices cover every sample" python3 - "$OUT/t.json" <<'PY'
+check "--timeline slices cover every sample" "$PY" - "$OUT/t.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert len(d["timeline"]) == 4 and sum(s["samples"] for s in d["timeline"]) == d["run"]["samples"]
@@ -111,7 +119,7 @@ PY
 # frame, so the run read 19% long and the surplus as "15% unsampled".  The
 # report corrects the frame from the samples: 313 samples at 100 Hz is 3.1 s.
 $G rate100.prof --json "$OUT/r100.json" > /dev/null 2>&1 || true
-check "an NTSC frame mislabelled as PAL is corrected from the samples" python3 - "$OUT/r100.json" <<'PY'
+check "an NTSC frame mislabelled as PAL is corrected from the samples" "$PY" - "$OUT/r100.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["quality"]["unsampled_pct"] < 3.0, d["quality"]
@@ -121,7 +129,7 @@ PY
 
 # Broken input ends in exit code 2 and a reason, never a traceback, and with
 # --json still in a JSON document.
-check "truncated, corrupt and foreign profiles are refused cleanly" python3 - "$R" <<'PY'
+check "truncated, corrupt and foreign profiles are refused cleanly" "$PY" - "$R" <<'PY'
 import json, os, struct, subprocess, sys, tempfile
 R = sys.argv[1]
 src = open("chain.prof", "rb").read()
@@ -153,7 +161,7 @@ refuse "a truncated executable is refused" \
 STRIP=${NM%nm}strip
 if "$STRIP" -o "$OUT/chain-stripped" build/geigerchain 2>/dev/null; then
     $G chain.prof --exe "$OUT/chain-stripped" --json "$OUT/stripped.json" > /dev/null 2>&1 || true
-    check "a stripped program is named by its call targets, at the real entries" python3 - "$OUT/stripped.json" "$NM" <<'PY'
+    check "a stripped program is named by its call targets, at the real entries" "$PY" - "$OUT/stripped.json" "$NM" <<'PY'
 import json, subprocess, sys
 d = json.load(open(sys.argv[1]))
 assert d["status"] == "ok", d["status"]
@@ -171,7 +179,7 @@ PY
 else
     echo "skip a stripped program (no $STRIP)"
 fi
-check "hunk layouts other than GCC's are named per hunk; call targets need relocations" python3 - "$R" <<'PY'
+check "hunk layouts other than GCC's are named per hunk; call targets need relocations" "$PY" - "$R" <<'PY'
 import importlib.machinery, importlib.util, os, struct, sys, tempfile
 loader = importlib.machinery.SourceFileLoader("gr", sys.argv[1])
 spec = importlib.util.spec_from_loader("gr", loader); gr = importlib.util.module_from_spec(spec); loader.exec_module(gr)
@@ -205,7 +213,7 @@ V=../a1200-emu-vbcc
 check "vbcc -g: names from the symbol hunk, scanned stacks on the right chains" \
     $G $V/geigerchain-vbccg.prof --exe $V/geigerchain-vbccg $CHAINS
 $G $V/geigerchain-vbcc.prof --exe $V/geigerchain-vbcc --function sub_3d4 --json "$OUT/vbcc.json" > /dev/null 2>&1 || true
-check "vbcc stripped: functions found at the real entries, callers included" python3 - "$OUT/vbcc.json" <<'PY'
+check "vbcc stripped: functions found at the real entries, callers included" "$PY" - "$OUT/vbcc.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 # The -g build's symbols: chain_leaf $3d4, chain_mid $410, chain_outer_b $430.
@@ -217,7 +225,7 @@ ins = d["function"]["instructions"]
 assert ins and all(0x3d4 <= int(i["offset"], 16) < 0x410 for i in ins), ins[:3]
 PY
 
-check "return addresses after BSR.L and indexed JSR; one hunk reader for every layout" python3 - "$R" <<'PY'
+check "return addresses after BSR.L and indexed JSR; one hunk reader for every layout" "$PY" - "$R" <<'PY'
 import importlib.machinery, importlib.util, os, struct, sys, tempfile
 loader = importlib.machinery.SourceFileLoader("gr", sys.argv[1])
 spec = importlib.util.spec_from_loader("gr", loader); gr = importlib.util.module_from_spec(spec); loader.exec_module(gr)
@@ -245,7 +253,7 @@ finally:
     os.unlink(fh.name)
 PY
 
-check "a CIA profile (channel ~0) is read; --phase slices its own times" python3 - "$R" <<'PY'
+check "a CIA profile (channel ~0) is read; --phase slices its own times" "$PY" - "$R" <<'PY'
 import importlib.machinery, importlib.util, json, os, struct, subprocess, sys, tempfile
 R = sys.argv[1]
 loader = importlib.machinery.SourceFileLoader("gr", R)
@@ -276,8 +284,8 @@ PY
 # idle-060.prof: SYSTEM on an idle A3000 with 68060.library, whose idle loop is
 # its own STOP #$2000 (68060.library+$804), not exec's.  Counting only exec's
 # as idle read 91% of an idle machine as 68060.library "work".
-python3 $R --nm $NM idle-060.prof --allow-stale --json "$OUT/idle.json" > /dev/null 2>&1 || true
-check "the CPU support library's STOP counts as idle" python3 - "$OUT/idle.json" <<'PY'
+"$PY" $R --nm $NM idle-060.prof --allow-stale --json "$OUT/idle.json" > /dev/null 2>&1 || true
+check "the CPU support library's STOP counts as idle" "$PY" - "$OUT/idle.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["status"] == "ok", d["status"]          # a SYSTEM profile, no --allow-*
@@ -285,7 +293,7 @@ assert d["quality"]["idle_pct"] > 85.0, d["quality"]
 PY
 
 # The same checks must reject what is wrong.
-python3 -c "
+"$PY" -c "
 for l in open('spin.ranges'):
     f = l.split()
     print('range %s 0x%08x 0x%08x' % (f[1], int(f[2], 16) + 64, int(f[3], 16) + 64) if f[0] == 'range' else l.rstrip())

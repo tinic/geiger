@@ -52,3 +52,56 @@ jobs:
             host/geiger-report
             host/lvo-names.txt
             doc/Geiger.guide
+
+  # The same on Windows: the toolchain's Windows installer, make under MSYS2,
+  # make check (Node and Chrome are on the runner, so the page is tested in a
+  # browser too), and geiger-report run natively from cmd, the way a Windows
+  # user runs it: python, a cp1252 console, nm given as an .exe path.
+  windows:
+    runs-on: windows-latest
+    env:
+      SETUP: m68k-amigaos-gcc-16.2-rc27-x86_64-w64-mingw32ucrt-setup.exe
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain (cached)
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: C:\toolchain
+          key: amigaports-windows-${{ env.TOOLCHAIN }}
+
+      - name: Install the toolchain
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/AmigaPorts/m68k-amigaos-gcc/releases/download/$env:TOOLCHAIN/$env:SETUP" -OutFile setup.exe
+          Start-Process -Wait -FilePath .\setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER','/NOICONS','/TASKS=""','/DIR=C:\toolchain'
+          if (-not (Test-Path C:\toolchain\bin\m68k-amigaos-gcc.exe)) { throw "the installer left no compiler" }
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          install: make
+          path-type: inherit
+
+      - name: Build
+        shell: msys2 {0}
+        run: PATH=/c/toolchain/bin:$PATH make -j4 CROSS=m68k-amigaos-
+
+      - name: Check the host report
+        shell: msys2 {0}
+        run: PATH=/c/toolchain/bin:$PATH make check CROSS=m68k-amigaos-
+
+      - name: geiger-report from cmd
+        shell: cmd
+        run: |
+          chcp 1252
+          cd test\data\a3000
+          python ..\..\..\host\geiger-report chain.prof --exe build\geigerchain --map build\geigerchain.map --objdir . --allow-stale --allow-unresolved --nm C:\toolchain\bin\m68k-amigaos-nm.exe --function chain_leaf --html %TEMP%\p.html --svg %TEMP%\p.svg --trace %TEMP%\p.json --folded %TEMP%\p.folded > %TEMP%\out.txt || (type %TEMP%\out.txt & exit /b 1)
+          findstr /c:"hottest instructions" %TEMP%\out.txt || (type %TEMP%\out.txt & exit /b 1)
+          python -c "import os,sys; t=os.environ['TEMP']; [sys.exit('empty '+f) for f in ('p.html','p.svg','p.json','p.folded') if os.path.getsize(os.path.join(t,f)) < 1000]"

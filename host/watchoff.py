@@ -20,7 +20,7 @@ def main():
     mapfile, want = sys.argv[1], sys.argv[2]
     base = size = None
 
-    with open(mapfile, errors="replace") as fh:
+    with open(mapfile, encoding="utf-8", errors="replace") as fh:
         for line in fh:
             m = SEC.match(line)
             if m:
