@@ -308,6 +308,10 @@ VOID        prof_free(VOID);
  * calls it with what LoadSeg() returned.
  */
 VOID        prof_set_target(BPTR seglist, const char *name);
+/* With ATTACH: the task running that seglist.  prof_start() checks it is
+   still running it before walking it, and leaves it out if not. */
+struct Task;
+VOID        prof_set_target_task(struct Task *task);
 
 /*
  * Record the calling process's own hunks as the profiled program.  For a

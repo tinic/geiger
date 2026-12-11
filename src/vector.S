@@ -111,6 +111,7 @@ _prof_vector:
         bcs     .Lstk_fill              | below the stack
         move.l  d4,d0
         subq.l  #8,d0
+        bcs     .Lstk_fill              | tc_SPUpper below 8: not a stack
         cmp.l   d0,d1
         bhi     .Lstk_fill              | both longwords must lie inside it
         move.l  d1,a2
@@ -182,6 +183,8 @@ _prof_vector:
 | rather than read, because a bad read here is a bus error at level 4.
         move.l  usp,a1
         move.l  a1,d1                   | d1 = candidate SP
+        btst    #0,d1                   | odd: an Address Error on a 68000/010
+        bne     .Lprof_refuse
         move.l  _prof_taskptr,a1
         move.l  a1@,a1                  | SysBase->ThisTask
         move.l  a1,d0
@@ -190,6 +193,7 @@ _prof_vector:
         bcs     .Lprof_refuse
         move.l  a1@(62),d0              | tc_SPUpper
         sub.l   #48,d0                  | twelve longwords must fit below it
+        bcs     .Lprof_refuse           | tc_SPUpper below 48: not a stack
         cmp.l   d0,d1
         bhi     .Lprof_refuse
         move.l  d1,a1
@@ -201,9 +205,13 @@ _prof_vector:
 
 .Lprof_sup:
 | Supervisor: the interrupted SP is behind our own registers and the frame,
-| so it is this stack and needs no proving.
+| so it is this stack; but twelve longwords above it must still be inside it.
         move.l  sp,a1
         adda.l  _prof_frameadj,a1
+        move.l  a1,d1                   | twelve longwords must fit below the
+        add.l   #48,d1                  | top of the supervisor stack, or the
+        cmp.l   _prof_ssp_upper,d1      | copy reads past it
+        bhi     .Lprof_refuse
 .Lprof_grab:
         move.l  a1@+,a0@+               | pc_Stack[0..11]
         move.l  a1@+,a0@+
@@ -236,6 +244,16 @@ _prof_vector:
 | interrupt on the level and this counts only ours, so the two together say
 | how much of the profile came from some other source on the same level.
 | ---------------------------------------------------------------------------
+| The vertical-blank server.  An interrupt server must return with Z set
+| (D0 zero) for Exec to go on down the chain; a C function returning VOID
+| leaves D0 to chance, and ours sits at priority -60, so a non-zero D0 would
+| skip every server below it.  The C body does the work; this says "go on".
+        .globl  _prof_vbl_stub
+_prof_vbl_stub:
+        jsr     _prof_vbl_server
+        moveq   #0,d0
+        rts
+
         .globl  _prof_cia_stub
 _prof_cia_stub:
         addq.l  #1,_prof_ownticks

@@ -242,6 +242,28 @@ ULONG i, j;
     }
 }
 
+static const struct ProfRange *find_range(ULONG pc);
+
+/* Exec's idle loop is a STOP #$2000, so an interrupt that arrives while
+   nothing is ready saves exactly SR $2000 -- and a PC in exec.library, or in
+   the CPU support library, which replaces the idle loop with its own STOP:
+   on an A3000 every idle sample is 68060.library+$804.  SR alone would also
+   take other supervisor code at IPL 0 with no flags set; geiger-report
+   requires both, and so does this. */
+static BOOL sample_idle(const struct ProfSample *p)
+{
+const struct ProfRange *r;
+
+    if (p->ps_SR != 0x2000U)
+    {
+        return(FALSE);
+    }
+    r = find_range(p->ps_PC);
+    return((BOOL)(r != NULL && (strcmp(r->pr_Name, "exec.library") == 0 ||
+                                strcmp(r->pr_Name, "68040.library") == 0 ||
+                                strcmp(r->pr_Name, "68060.library") == 0)));
+}
+
 static const struct ProfRange *find_range(ULONG pc)
 {
 LONG                     lo = 0L, hi = (LONG)norder - 1L, mid, k;
@@ -410,7 +432,7 @@ LONG  shown;
     memo_reset();
     for (i = 0UL; i < stored; i++)
     {
-    ULONG idle = (s[i].ps_SR == 0x2000U) ? 1UL : 0UL;
+    ULONG idle = sample_idle(&s[i]) ? 1UL : 0UL;
     ULONG b    = s[i].ps_Task | idle, h = memo_slot(s[i].ps_PC, b);
 
         if ((s[i].ps_SR & 0x2000U) != 0U)
@@ -516,14 +538,14 @@ LONG  shown;
         memo_reset();
         for (i = 0UL; i < stored; i++)
         {
-        ULONG b = s[i].ps_Task | ((s[i].ps_SR == 0x2000U) ? 1UL : 0UL);
+        ULONG b = s[i].ps_Task | (sample_idle(&s[i]) ? 1UL : 0UL);
         ULONG h = memo_slot(b, 0UL);
 
             if (memo_ix[h] < 0L || memo_a[h] != b)
             {
             const char *tn = "(unknown task)";
 
-                if (s[i].ps_SR == 0x2000U)
+                if ((b & 1UL) != 0UL)
                 {
                     tn = "(idle)";
                 }
@@ -924,7 +946,9 @@ struct ExecBase *eb = (struct ExecBase *)SysBase;
 struct Node     *n;
 BOOL             alive = FALSE;
 
-    Forbid();
+    /* Disable(), not Forbid(): interrupts Signal() tasks from one list to
+       the other, and a walk under Forbid() can follow a node mid-move. */
+    Disable();
     if (eb->ThisTask == t)
     {
         alive = TRUE;
@@ -937,7 +961,7 @@ BOOL             alive = FALSE;
     {
         alive = (BOOL)(n == (struct Node *)t);
     }
-    Permit();
+    Enable();
     return(alive);
 }
 
@@ -989,7 +1013,7 @@ static BOOL same_name(const char *a, const char *b)
 }
 
 /* A Shell process is named "Shell Process" or "Background CLI"; the program
-   it runs is in cli_CommandName.  Called under Forbid(). */
+   it runs is in cli_CommandName.  Called under Disable(). */
 static struct Task *find_by_command(const char *want)
 {
 struct ExecBase *eb = (struct ExecBase *)SysBase;
@@ -1046,11 +1070,13 @@ BPTR            home = (BPTR)0;
     cmd[0]   = '\0';
 
     Forbid();
+    Disable();                      /* the task lists: see task_alive() */
     *task = FindTask((STRPTR)taskname);
     if (*task == NULL)
     {
         *task = find_by_command(taskname);
     }
+    Enable();
     if (*task != NULL && (*task)->tc_Node.ln_Type == NT_PROCESS)
     {
         pr = (struct Process *)*task;
@@ -1080,6 +1106,12 @@ BPTR            home = (BPTR)0;
         {
             (VOID)sniprintf(cmd, sizeof(cmd), "%s", taskname);
         }
+        /* DupLock() inside the Forbid(), on purpose.  It sends a packet and
+           waits, which lets other tasks run; but the packet reaches the
+           filesystem before the attached task can run again, so it is served
+           before any UnLock() of that directory the task sends on its way
+           out.  Outside the Forbid() the task could exit first and this would
+           duplicate a lock that no longer exists. */
         home = DupLock(pr->pr_HomeDir);
     }
     Permit();
@@ -1113,17 +1145,22 @@ BPTR            home = (BPTR)0;
 static VOID load_symbols(const char *path)
 {
 const struct ProfRange *r;
-ULONG                   n, i, sizes[256], nh = 0UL;
+ULONG                   n, i, sizes[256], nh = 0UL, seen = 0UL;
 
     if (path == NULL || path[0] == '\0')
     {
         return;
     }
+    memset(sizes, 0, sizeof(sizes));
     r = prof_range_table(&n);
     for (i = 0UL; i < n; i++)
     {
         if (r[i].pr_Kind == PRK_TARGET && r[i].pr_Index < 256U)
         {
+            if (sizes[r[i].pr_Index] == 0UL)
+            {
+                seen++;
+            }
             sizes[r[i].pr_Index] = r[i].pr_Hi - r[i].pr_Lo;
             if ((ULONG)r[i].pr_Index + 1UL > nh)
             {
@@ -1133,6 +1170,15 @@ ULONG                   n, i, sizes[256], nh = 0UL;
     }
     if (nh == 0UL)
     {
+        return;
+    }
+    /* Every hunk from 0 to the last, or none: a full range table can leave
+       one out, and sym_load() checks sizes it is given, so a hole would be
+       read as whatever the stack held. */
+    if (seen != nh)
+    {
+        say("Geiger: no function names (only %ld of the program's %ld hunks"
+            " were recorded)", (long)seen, (long)nh);
         return;
     }
     have_syms = sym_load(path, sizes, nh);
@@ -1265,6 +1311,7 @@ int              i;
         if (aseg != (BPTR)0)
         {
             prof_set_target(aseg, name);
+            prof_set_target_task(watch);
             say("Geiger: attached to %s%s%s", name, found[0] ? ", " : "", found);
         }
         else

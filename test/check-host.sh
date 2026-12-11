@@ -273,6 +273,17 @@ with tempfile.TemporaryDirectory() as d:
     assert abs(doc["run"]["duration_s"] - want) < 0.002, (doc["run"]["duration_s"], want)
 PY
 
+# idle-060.prof: SYSTEM on an idle A3000 with 68060.library, whose idle loop is
+# its own STOP #$2000 (68060.library+$804), not exec's.  Counting only exec's
+# as idle read 91% of an idle machine as 68060.library "work".
+python3 $R --nm $NM idle-060.prof --allow-stale --json "$OUT/idle.json" > /dev/null 2>&1 || true
+check "the CPU support library's STOP counts as idle" python3 - "$OUT/idle.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["status"] == "ok", d["status"]          # a SYSTEM profile, no --allow-*
+assert d["quality"]["idle_pct"] > 85.0, d["quality"]
+PY
+
 # The same checks must reject what is wrong.
 python3 -c "
 for l in open('spin.ranges'):

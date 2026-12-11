@@ -78,6 +78,7 @@ PRK_PROCESS = 6
 CCK_LINE = 227
 
 CPU_LIBS = ("68040.library", "68060.library")
+IDLE_MODULES = ("exec.library",) + CPU_LIBS
 
 # A sample near no jump-table target is named by the nearest preceding one only
 # if it is NEAR one.  Kickstart entry points are dense enough that 12 KB is
@@ -928,9 +929,14 @@ class Resolver:
         # link-time size or the segment table belongs to a different build, and
         # every address resolved from it would be quietly wrong.
         self.reloc_ok = True
-        if not segs:
+        if not segs and not exe:
+            # SYSTEM, or ATTACH to something with no seglist: no program in
+            # the run, nothing to relocate, nothing to check.
+            self.reloc_note = "no program in this run (SYSTEM or ATTACH)"
+        elif not segs:
             self.reloc_ok = False
-            self.reloc_note = "the profile carries no segment table"
+            self.reloc_note = ("the profile carries no segment table, so "
+                               "--exe cannot be checked against it")
         elif not sizes:
             self.reloc_note = "%d hunks, sizes %s (no executable to check against)" \
                               % (len(segs), [s[1] for s in segs])
@@ -1150,12 +1156,10 @@ class Resolver:
         got = self._pc_cache.get(pc)
         if got is None:
             got = self._resolve(pc)
-            # The 68040/060 support libraries' private code is the CPU's
-            # support: cache and MMU control that Exec's cache calls reach
-            # through Supervisor(), and the trap handlers that emulate what
-            # the CPU lacks.  The samples cannot tell which; say what it is
-            # rather than "+$804".  Measured on an A3000: one offset, in
-            # supervisor mode, from six unrelated tasks during disk I/O.
+            # The 68040/060 support libraries' private code, outside their
+            # idle STOP (is_idle() takes that first): cache and MMU control
+            # that Exec's cache calls reach through Supervisor(), and the
+            # trap handlers that emulate what the CPU lacks.
             if got[1] in CPU_LIBS and "/" not in got[0]:
                 got = ("%s/(CPU support: cache control or emulation)" % got[1],
                        got[1])
@@ -1234,7 +1238,9 @@ class Resolver:
     # plus $2000 is the halt and nothing else.  Keyed on the SR rather than the
     # address because the address moves with the Kickstart revision.
     def is_idle(self, pc, sr):
-        return sr == 0x2000 and self.resolve(pc)[1] == "exec.library"
+        # exec.library's STOP, or the CPU support library's: on an A3000 with
+        # 68060.library every idle sample is 68060.library+$804, SR $2000.
+        return sr == 0x2000 and self.resolve(pc)[1] in IDLE_MODULES
 
     def _resolve_sample(self, pc, sr):
         """(function, module, idle) for one sample."""
@@ -2948,13 +2954,16 @@ JSON (--json FILE, or - for stdout), schema "geiger-report/1"
                 from its own BSR/JSR targets.  Real boundaries, made-up
                 names; a function only ever reached through a pointer is
                 counted under the one before it.
+  idle          the CPU stopped, waiting: SR $2000 in exec.library's STOP,
+                or in the CPU support library's (68060.library replaces
+                exec's idle loop; its STOP is idle too).
   68060.library/(CPU support: cache control or emulation)   private code
-                of the 68040/060 support library: cache flushes reached
-                through Exec's cache calls (CacheClearU, CachePreDMA; disk
-                and network DMA, LoadSeg) or the traps that emulate what the
-                CPU lacks (64-bit MUL/DIV, MOVEP, FPU transcendentals).  Many
-                tasks there at once: cache control.  Only the program's own
-                task: likely emulation; recompile it for the CPU (-m68060).
+                of the 68040/060 support library outside its idle loop:
+                cache flushes reached through Exec's cache calls
+                (CacheClearU, CachePreDMA; DMA, LoadSeg) or the traps that
+                emulate what the CPU lacks (64-bit MUL/DIV, MOVEP, FPU
+                transcendentals).  In the program's own task, likely
+                emulation: recompile it for the CPU (-m68060).
   Warning codes: call-targets, refused-*, overflow, lost-audio, rate-dip, odd-frame,
   unsampled-high, lost-frames, beam-mismatch, idle-high, few-samples,
   no-symbols, unattributed, frame-corrected (an older Geiger mistimed an
@@ -3591,7 +3600,7 @@ def report(args):
     # task is the program.  Every sample in the program then lands on a module
     # name, and a module that happens to be one small object reads as a hot
     # function.  A map is not optional for the thing being measured.
-    if nsym == 0:
+    if nsym == 0 and prof.segs:
         print()
         print("!! No symbols for the profiled program: --map/--exe gave "
               "nothing.")
@@ -3731,7 +3740,7 @@ def report(args):
     print("context      %d%% task, %d%% supervisor/interrupt"
           % (100 * (total - supervisor) // total, 100 * supervisor // total))
     if idle:
-        print("idle         %d samples (%.1f%%), CPU halted in exec's idle "
+        print("idle         %d samples (%.1f%%), CPU halted in the idle "
               "loop waiting for" % (idle, 100.0 * idle / total))
         print("             an interrupt.  Every share below is also given "
               "against the %d" % busy)

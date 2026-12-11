@@ -111,24 +111,28 @@ int      i;
 
 /* ------------------------------------------------- shared with the .S ---- */
 
-/* Non-static: vector.S addresses all of these absolute. */
-ULONG   prof_next;          /* write cursor                                 */
-ULONG   prof_limit;         /* one past the last usable record              */
-ULONG   prof_hits;          /* level-4 interrupts the vector saw            */
-ULONG   prof_dropped;       /* hits that found the buffer full              */
-ULONG   prof_chain;         /* the vector we displaced                      */
-ULONG   prof_taskptr;       /* &SysBase->ThisTask                           */
-ULONG   prof_ownticks;      /* interrupts from OUR source specifically      */
-UWORD   prof_intf;          /* INTF_AUDx for the channel in use             */
+/* Non-static: vector.S addresses all of these absolute.  volatile, every
+   one, here and below: the interrupt reads and writes them behind the
+   compiler's back, and paired stores (prof_watch_hi before prof_watch_lo,
+   prof_stk_next before prof_stk_depth) must reach memory in program order. */
+volatile ULONG   prof_next;          /* write cursor                                 */
+volatile ULONG   prof_limit;         /* one past the last usable record              */
+volatile ULONG   prof_hits;          /* level-4 interrupts the vector saw            */
+volatile ULONG   prof_dropped;       /* hits that found the buffer full              */
+volatile ULONG   prof_chain;         /* the vector we displaced                      */
+volatile ULONG   prof_taskptr;       /* &SysBase->ThisTask                           */
+volatile ULONG   prof_ownticks;      /* interrupts from OUR source specifically      */
+volatile UWORD   prof_intf;          /* INTF_AUDx for the channel in use             */
 
 extern VOID  prof_vector(VOID);
 extern VOID  prof_audio_stub(VOID);
+extern VOID  prof_vbl_stub(VOID);
 extern ULONG prof_read_vbr(VOID);
 
 
 /* --------------------------------------------------------------- state --- */
 
-#define PROF_MAX_SEGS   64
+#define PROF_MAX_SEGS   256     /* as many as the seglist walk records */
 #define PROF_MAX_MARKS  64
 #define PROF_MAX_LVO_PER_LIB 640
 
@@ -232,24 +236,25 @@ static ULONG                prof_nlibsegs, prof_maxlibsegs;
  * prof_watch_lo disarms it, which is the state a run that never asked for one
  * stays in, at the cost of one compare per sample.
  */
-ULONG                       prof_watch_lo;
+volatile ULONG              prof_watch_lo;
 /* The call stack, read by vector.S: longwords per sample (0 = off), whether
    to copy the stack rather than walk frames, and the write cursor. */
-ULONG                       prof_stk_depth;
-ULONG                       prof_stk_scan;
-ULONG                       prof_stk_next;
+volatile ULONG              prof_stk_depth;
+volatile ULONG              prof_stk_scan;
+volatile ULONG              prof_stk_next;
 static ULONG               *prof_stk;
 static ULONG                prof_stksize;
 static ULONG                prof_want_depth;
 static BOOL                 prof_want_scan;
-ULONG                       prof_watch_hi;
-ULONG                       prof_call_next;
-ULONG                       prof_call_limit;
-ULONG                       prof_ncalls;
+volatile ULONG              prof_watch_hi;
+volatile ULONG              prof_call_next;
+volatile ULONG              prof_call_limit;
+volatile ULONG              prof_ncalls;
 /* Bytes from the vector's own SP to the SP the interrupted code was using,
    when that code was already in supervisor mode: our 16 bytes of registers
    plus the exception frame, which grew a word on the 68010. */
-ULONG                       prof_frameadj;
+volatile ULONG              prof_frameadj;
+volatile ULONG              prof_ssp_upper;   /* SysBase->SysStkUpper, for the WATCH copy */
 
 /* vector.S reaches into struct Task with these as literals, because an
    interrupt handler cannot call offsetof().  They are Exec ABI and have not
@@ -261,7 +266,7 @@ _Static_assert(offsetof(struct Task, tc_SPUpper) == 62,
                "vector.S has tc_SPUpper at 62");
 
 /* Snapshots refused because the stack could not be shown to be one. */
-ULONG                       prof_call_refused;
+volatile ULONG              prof_call_refused;
 
 static struct ProfCall     *prof_calls;
 static ULONG                prof_maxcalls;
@@ -367,6 +372,7 @@ char  label[32];
  * for a reason it cannot see.
  */
 static BPTR        prof_target_seg;
+static struct Task *prof_target_task;   /* ATTACH: the task running it */
 static char        prof_target_name[24];
 static BPTR        prof_self_seg;
 
@@ -377,6 +383,41 @@ VOID prof_set_target(BPTR seglist, const char *name)
                   sizeof(prof_target_name));
 }
 
+VOID prof_set_target_task(struct Task *task)
+{
+    prof_target_task = task;
+}
+
+/* Under Disable(): is `t` on Exec's task lists, and still running `seg`? */
+static BOOL prof_task_runs(struct Task *t, BPTR seg)
+{
+struct ExecBase *eb = (struct ExecBase *)SysBase;
+struct Node     *n;
+BOOL             alive = (BOOL)(eb->ThisTask == t);
+struct Process  *pr = (struct Process *)t;
+
+    for (n = eb->TaskReady.lh_Head; !alive && n->ln_Succ != NULL; n = n->ln_Succ)
+    {
+        alive = (BOOL)(n == (struct Node *)t);
+    }
+    for (n = eb->TaskWait.lh_Head; !alive && n->ln_Succ != NULL; n = n->ln_Succ)
+    {
+        alive = (BOOL)(n == (struct Node *)t);
+    }
+    if (!alive || t->tc_Node.ln_Type != NT_PROCESS)
+    {
+        return(FALSE);
+    }
+    if (pr->pr_CLI != (BPTR)0 &&
+        ((struct CommandLineInterface *)BADDR(pr->pr_CLI))->cli_Module == seg)
+    {
+        return(TRUE);
+    }
+    return((BOOL)(pr->pr_SegList != (BPTR)0 &&
+                  ((ULONG *)BADDR(pr->pr_SegList))[0] >= 3UL &&
+                  ((BPTR *)BADDR(pr->pr_SegList))[3] == seg));
+}
+
 VOID prof_note_profiler_seglist(BPTR seglist)
 {
     prof_self_seg = seglist;
@@ -384,8 +425,27 @@ VOID prof_note_profiler_seglist(BPTR seglist)
 
 static VOID prof_record_seglists(VOID)
 {
+BOOL attached = (BOOL)(prof_target_task != NULL);
+
+    /* An attached program can end, and its seglist be unloaded, between
+       ATTACH finding it and now.  Under Forbid() it cannot run to do that,
+       so check it is still there and walk it inside the same Forbid(). */
+    if (attached)
+    {
+        Forbid();
+        Disable();
+        if (!prof_task_runs(prof_target_task, prof_target_seg))
+        {
+            prof_target_seg = (BPTR)0;
+        }
+        Enable();
+    }
     prof_nsegs = prof_walk_seglist(prof_target_seg, PRK_TARGET,
                                    prof_target_name, prof_segs, PROF_MAX_SEGS);
+    if (attached)
+    {
+        Permit();
+    }
     if (prof_nsegs > PROF_MAX_SEGS)
     {
         prof_nsegs = PROF_MAX_SEGS;
@@ -530,7 +590,6 @@ BOOL                     lo_in = FALSE, hi_in = FALSE;
         prof_libsegs[prof_nlibsegs].pls_LibIdx = idx;
         prof_libsegs[prof_nlibsegs].pls_Hunk   = (UWORD)count;
         prof_nlibsegs++;
-        prof_watch_try();               /* the window may have been waiting */
 
         if (hull_lo >= base && hull_lo <  base + size) { lo_in = TRUE; }
         if (hull_hi >= base && hull_hi <  base + size) { hi_in = TRUE; }
@@ -557,6 +616,9 @@ BOOL                     lo_in = FALSE, hi_in = FALSE;
                        prof_libsegs[n].pls_Base + prof_libsegs[n].pls_Size,
                        PRK_LIBSEG, idx, prof_libs[idx].pl_Name);
     }
+    /* Only now, with the seglist proven: armed inside the walk, a list then
+       rejected left the window on addresses that are not the library. */
+    prof_watch_try();
 }
 
 /*
@@ -884,7 +946,8 @@ struct Node     *n;
  * back halfway through shows up here as a window with no hits in it, and the
  * report says so instead of ranking half a program as if it were all of it.
  */
-static VOID prof_vbl_server(VOID)
+VOID prof_vbl_server(VOID);       /* called by prof_vbl_stub, vector.S */
+VOID prof_vbl_server(VOID)
 {
     prof_vblcount++;
 
@@ -912,7 +975,7 @@ static VOID prof_watchdog_start(VOID)
     prof_vbl_irq.is_Node.ln_Pri  = -60;     /* after everybody else's */
     prof_vbl_irq.is_Node.ln_Name = (char *)"Geiger watchdog";
     prof_vbl_irq.is_Data         = NULL;
-    prof_vbl_irq.is_Code         = (VOID (*)())prof_vbl_server;
+    prof_vbl_irq.is_Code         = (VOID (*)())prof_vbl_stub;
 
     AddIntServer(INTB_VERTB, &prof_vbl_irq);
     prof_vbl_held = TRUE;
@@ -1124,17 +1187,41 @@ static BOOL prof_audio_start(ULONG ch, ULONG rate_hz)
     return(TRUE);
 }
 
+/*
+ * Was the channel taken back?  A higher-precedence ADCMD_ALLOCATE steals it,
+ * and audio.device then resets it (CMD_RESET), which clears the channel's
+ * registers and SETS THE AUDIO INTERRUPT VECTOR to its own.  So the vector
+ * no longer being ours is the theft, documented, and it holds while the new
+ * owner plays, which the old test (our DMA bit cleared) did not.
+ */
+static BOOL prof_audio_stolen(ULONG ch)
+{
+struct ExecBase *eb = (struct ExecBase *)SysBase;
+
+    return((BOOL)(prof_audio_held &&
+                  eb->IntVects[PROF_INTB_AUD(ch)].iv_Node != (struct Node *)&prof_irq));
+}
+
 static VOID prof_audio_stop(ULONG ch)
 {
-    *PROF_DMACON     = PROF_DMAF_AUD(ch);
-    *PROF_INTENA     = PROF_INTF_AUD(ch);
-    *PROF_INTREQ     = PROF_INTF_AUD(ch);
-    *PROF_AUDVOL(ch) = 0U;
-
-    if (prof_audio_held)
+    /* Stolen: the channel, its registers and its vector belong to the new
+       owner.  Touching them would stop its sound and swap its handler. */
+    if (prof_audio_stolen(ch))
     {
-        (VOID)SetIntVector(PROF_INTB_AUD(ch), prof_audio_old);
         prof_audio_held = FALSE;
+    }
+    else
+    {
+        *PROF_DMACON     = PROF_DMAF_AUD(ch);
+        *PROF_INTENA     = PROF_INTF_AUD(ch);
+        *PROF_INTREQ     = PROF_INTF_AUD(ch);
+        *PROF_AUDVOL(ch) = 0U;
+
+        if (prof_audio_held)
+        {
+            (VOID)SetIntVector(PROF_INTB_AUD(ch), prof_audio_old);
+            prof_audio_held = FALSE;
+        }
     }
 
     if (prof_audio_buf != NULL)
@@ -1533,7 +1620,7 @@ VOID prof_gap_summary(ULONG *total_cck, ULONG *sampled_cck,
 {
 ULONG i, n, prev = 0UL, total = 0UL, sampled = 0UL;
 ULONG worst = 0UL, worst_at = 0UL, step;
-ULONG nominal;
+ULONG nominal, period;
 
     if (total_cck != NULL)       { *total_cck = 0UL; }
     if (sampled_cck != NULL)     { *sampled_cck = 0UL; }
@@ -1547,7 +1634,8 @@ ULONG nominal;
     }
 
     /* Two intervals: below that a gap is jitter, not a masked section. */
-    nominal = 2UL * (prof_cck / prof_actual_rate());
+    period  = prof_cck / prof_actual_rate();
+    nominal = 2UL * period;
 
     for (i = 0UL; i < n; i++)
     {
@@ -1566,16 +1654,19 @@ ULONG nominal;
         prev = now;
 
         total += step;
-        if (step <= nominal)
-        {
-            sampled += step;
-        }
-        else if (step > worst)
+        if (step > nominal && step > worst)
         {
             worst    = step;
             worst_at = i;
         }
     }
+
+    /* What the samples account for is (n - 1) periods, however the missing
+       time was spread: geiger-report's measure, so the two agree.  Summing
+       only the short steps missed a source that is held up and then
+       restarts its period, steps of 1.25 periods that none of them counted.
+       Compared by division: (n - 1) * period can pass 2^32. */
+    sampled = ((n - 1UL) >= total / period) ? total : (n - 1UL) * period;
 
     if (total_cck != NULL)       { *total_cck = total; }
     if (sampled_cck != NULL)     { *sampled_cck = sampled; }
@@ -1666,8 +1757,11 @@ int              pass;
             nlvo += c;
         }
     }
+    /* The task lists under Disable(): interrupts Signal() tasks between them. */
+    Disable();
     for (n = eb->TaskReady.lh_Head; n->ln_Succ != NULL; n = n->ln_Succ) { ntask++; }
     for (n = eb->TaskWait.lh_Head;  n->ln_Succ != NULL; n = n->ln_Succ) { ntask++; }
+    Enable();
     Permit();
 
     /* Headroom for what the program under test opens while it runs, the
@@ -1866,6 +1960,7 @@ BOOL             claimed = FALSE;
 
     /* &SysBase->ThisTask, resolved once so the handler is one indirection. */
     prof_taskptr = (ULONG)&eb->ThisTask;
+    prof_ssp_upper = (ULONG)eb->SysStkUpper;
 
     /* The vector base.  Zero on a 68000, and MOVEC does not exist there,
        AttnFlags is the documented way to ask, and prof_read_vbr() is only
@@ -1968,16 +2063,20 @@ BOOL             claimed = FALSE;
        everything reported describes the run and not the setup. */
     /* Both cursors together, or the stacks fall out of step with the samples
        by however many interrupts land between the two stores. */
+    /* Everything the interrupts touch, in one Disable(): a sample landing
+       between a cursor reset and the counter resets stored one sample against
+       zero hits, a header geiger-report refuses as corrupt (stored > taken),
+       and a vertical blank in between put a pre-reset count in window 0. */
     Disable();
     prof_next     = (ULONG)prof_buf;
     prof_stk_next = (ULONG)prof_stk;
-    Enable();
     prof_hits     = 0UL;
     prof_dropped  = 0UL;
     prof_ownticks = 0UL;
     prof_vblcount = 0UL;
     prof_nwins    = 0UL;
     prof_winleft  = PROF_WIN_FRAMES;
+    Enable();
 
     prof_running = TRUE;
     return(TRUE);
@@ -1995,7 +2094,8 @@ VOID prof_stop(VOID)
     /* Did we still have the channel at the end?  audio.device hands it to a
        higher-precedence claimant without asking, which is right, and the one
        thing that must not happen is a profile that does not mention it. */
-    if ((*PROF_DMACONR & PROF_DMAF_AUD(prof_ch)) == 0U && prof_conf[0] == '\0')
+    if ((prof_audio_stolen(prof_ch) || (*PROF_DMACONR & PROF_DMAF_AUD(prof_ch)) == 0U)
+        && prof_conf[0] == '\0')
     {
         prof_fmt(prof_conf, (ULONG)sizeof(prof_conf),
                  "audio channel %ld was taken back during the run",
