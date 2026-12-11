@@ -202,6 +202,11 @@ try:
     assert gr.hunk_sizes(fh.name) == [64, 8, 4]
     h = gr.parse_hunks(fh.name)
     assert gr.section_names(h) == ["code0", "code1", "data2"], gr.section_names(h)
+    # One code hunk: nm's names stay, an extra hunk gets its own (GCC's
+    # second BSS in AmiQuake).  Renaming all of them lost the map's symbols.
+    k = lambda *kinds: [{"kind": x} for x in kinds]
+    assert gr.section_names(k("code", "data", "bss", "bss")) == [".text", ".data", ".bss", "bss3"]
+    assert gr.section_names(k("code", "data", "data", "bss")) == [".text", ".data", "data2", ".bss"]
     assert gr.call_targets(h[0]["data"], h[0]["relocs"], 0) == [0x10, 0x20], gr.call_targets(h[0]["data"], h[0]["relocs"], 0)
     assert gr.call_targets(h[1]["data"], h[1]["relocs"], 1) == [4]
 finally:

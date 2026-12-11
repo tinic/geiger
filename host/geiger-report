@@ -491,13 +491,26 @@ def hunk_code(path):
 
 
 def section_names(hunks):
-    """GCC's layout keeps the names nm and the map use; any other layout,
-    several code hunks from SAS/C, vbcc or an assembler, gets one name per
-    hunk, so the second code hunk is not called ".data"."""
+    """Names for the hunks, as nm and the map use them where they can.
+
+    With one code hunk, the first hunk of each kind keeps nm's name (.text,
+    .data, .bss) and any further hunk gets one of its own: GCC adds a second
+    BSS hunk to some programs (AmiQuake: code, data, bss, bss), and renaming
+    all of them lost the map's symbols, the source lines and the code view.
+    With several code hunks (SAS/C, an assembler, lha), nm cannot tell them
+    apart, so every hunk is named per hunk: code0, code1, data2, ..."""
     kinds = [h["kind"] for h in hunks]
-    if kinds == ["code", "data", "bss"][:len(kinds)]:
-        return [".text", ".data", ".bss"][:len(kinds)]
-    return ["%s%d" % (k, i) for i, k in enumerate(kinds)]
+    if kinds.count("code") != 1:
+        return ["%s%d" % (k, i) for i, k in enumerate(kinds)]
+    first = {"code": ".text", "data": ".data", "bss": ".bss"}
+    names, seen = [], set()
+    for i, k in enumerate(kinds):
+        if k not in seen:
+            names.append(first[k])
+            seen.add(k)
+        else:
+            names.append("%s%d" % (k, i))
+    return names
 
 
 def call_targets(code, relocs, hunk):
