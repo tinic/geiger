@@ -3332,7 +3332,7 @@ def print_next(steps, base_len):
 MODEL = {}
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("profile", nargs="?")
@@ -3406,7 +3406,12 @@ def main():
                          "is; any other is still named by module.")
     ap.epilog = ("New to Geiger?  geiger-report --guide explains the workflow, "
                  "the terms, the pitfalls and the JSON fields.")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
+    # One run's state.  NOTES and MODEL are module-level so that every part
+    # of the report can add to them; they start empty for each run, so the
+    # module can be imported and main() called more than once.
+    NOTES.items = []
+    MODEL.clear()
     if args.guide:
         sys.stdout.write(GUIDE)
         return 0

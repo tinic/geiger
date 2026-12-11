@@ -1,72 +1,70 @@
 #!/usr/bin/env bash
 #
-# Prove the profiler, end to end, in one command.
+# Prove Geiger end to end in an emulator: both self-tests, on one model.
 #
-#   test/selftest.sh [-b BUILDDIR] [-m MODEL] [-c CPU] [-t SECONDS]
+#   test/selftest.sh -r RUNNER [-m MODEL] [-c CPU] [-t SECONDS]
 #
-# RUN IT ON MORE THAN ONE CPU, because the frame is what is in question:
+# RUNNER runs an Amiga program under an emulator and leaves its DH0: in
+# build/amiberry-testhd-$AMINETXDUO_RUN_TAG beside it; AmiNetXDuo's
+# tools/amiberry-run.sh is one (with AMINETXDUO_KICKSTART set to a ROM the
+# model boots).  Run it on more than one CPU, since the interrupt frame is
+# what is being proved:
 #
-#   test/selftest.sh -b build/p20                 68020, 8-byte frame
-#   test/selftest.sh -b build/p00 -m A500         68000, 6-byte frame
+#   test/selftest.sh -r ../AmiNetXDuo/tools/amiberry-run.sh -m A500     68000
+#   test/selftest.sh -r ../AmiNetXDuo/tools/amiberry-run.sh -m A1200    68020
 #
-# and with AMINETXDUO_KICKSTART pointing at a ROM the model can boot, an
-# A1200 ROM in an A500 does not fail as a bad ROM, it fails as an emulator
-# that dies host-side before the guest runs.
+# Needs `make` done first, and the toolchain's nm on PATH (or NM=).  Ends with
+# the two verdicts from geiger-report and exits non-zero if either fails.
 #
 # SPDX-License-Identifier: MIT
 
 set -euo pipefail
 
-ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-BUILD="$ROOT/build/p20"
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+BIN="$HERE/build"
+REPORT="$HERE/host/geiger-report"
+NM=${NM:-m68k-amigaos-nm}
+RUNNER=""
 MODEL=A1200
 CPU=""
-TIMEOUT=400
+TIMEOUT=600
 
-while getopts "b:m:c:t:" opt; do
+while getopts "r:m:c:t:" opt; do
     case "$opt" in
-        b) BUILD="$OPTARG" ;;
+        r) RUNNER="$OPTARG" ;;
         m) MODEL="$OPTARG" ;;
         c) CPU="$OPTARG" ;;
         t) TIMEOUT="$OPTARG" ;;
-        *) echo "usage: $0 [-b builddir] [-m model] [-c cpu] [-t seconds]" >&2
-           exit 2 ;;
+        *) echo "usage: $0 -r runner [-m model] [-c cpu] [-t seconds]" >&2; exit 2 ;;
     esac
 done
-
-case "$BUILD" in /*) ;; *) BUILD="$ROOT/$BUILD" ;; esac
-BIN="$BUILD/tools/profiler"
-
-for f in Geiger geigerspin geigerspin.map; do
-    [ -f "$BIN/$f" ] || {
-        echo "missing $BIN/$f" >&2
-        echo "  cmake --build $BUILD --parallel --target Geiger geigerspin" >&2
-        exit 2
-    }
+[ -n "$RUNNER" ] && [ -x "$RUNNER" ] || {
+    echo "give the emulator runner with -r (e.g. AmiNetXDuo's tools/amiberry-run.sh)" >&2
+    exit 2
+}
+for f in Geiger geigerspin geigerspin.map geigerchain geigerchain.map; do
+    [ -f "$BIN/$f" ] || { echo "missing build/$f: run make first" >&2; exit 2; }
 done
 
-AMIGA_TOOLCHAIN_QUIET=1 . "$ROOT/tools/amiga-toolchain.sh"
+RUNROOT=$(cd "$(dirname "$RUNNER")/.." && pwd)
+fail=0
+run() {     # run <tag> <geiger args>: the profile lands in the runner's DH0
+    tag=$1; shift
+    echo "==> Geiger $* under $MODEL${CPU:+ (CPU $CPU)}"
+    AMINETXDUO_RUN_TAG=$tag "$RUNNER" -t "$TIMEOUT" -m "$MODEL" ${CPU:+-c "$CPU"} \
+        -a "$*" "$BIN/Geiger" "$BIN/geigerspin" "$BIN/geigerchain" > /dev/null
+    echo "$RUNROOT/build/amiberry-testhd-$tag"
+}
 
-echo "==> Geiger $BIN/geigerspin under $MODEL${CPU:+ (CPU $CPU)}"
+HD=$(run geiger-spin "OUT=DH0:spin.prof DH0:geigerspin RANGES=DH0:spin.ranges" | tail -1)
+python3 "$REPORT" "$HD/spin.prof" --nm "$NM" --exe "$BIN/geigerspin" \
+    --map "$BIN/geigerspin.map" --objdir "$HERE" --allow-unresolved \
+    --contain "$HD/spin.ranges" | tail -1 || fail=1
 
-# There is no exclusive lane left: it lived in the FS-UAE runner's slot lock,
-# and Amiberry has none.  Keep the machine idle by hand before believing a
-# number taken here -- a contended host has already corrupted one set of
-# figures in this project.
-"$ROOT/tools/amiberry-run.sh" -t "$TIMEOUT" -m "$MODEL" \
-    ${CPU:+-c "$CPU"} \
-    -a "OUT=DH0:spin.prof FOLDED=DH0:spin.folded geigerspin RANGES=DH0:spin.ranges" \
-    "$BIN/Geiger" "$BIN/geigerspin"
+HD=$(run geiger-chain "CALLS=8 OUT=DH0:chain.prof DH0:geigerchain N=20000" | tail -1)
+python3 "$REPORT" "$HD/chain.prof" --nm "$NM" --exe "$BIN/geigerchain" \
+    --map "$BIN/geigerchain.map" --objdir "$HERE" --allow-unresolved \
+    --expect-stack 'chain_leaf<chain_mid<chain_outer_a<main' \
+    --expect-stack 'chain_leaf<chain_outer_b<main' | grep '^stacks:' || fail=1
 
-HD="$ROOT/build/amiberry-testhd-${AMINETXDUO_RUN_TAG:-amiberry}"
-for f in spin.prof spin.ranges; do
-    [ -f "$HD/$f" ] || { echo "the run produced no $f" >&2; exit 1; }
-done
-
-echo
-exec "$ROOT/geiger-report" "$HD/spin.prof" \
-    --exe "$BIN/geigerspin" --map "$BIN/geigerspin.map" --objdir "$BIN" \
-    --nm "${AMIGA_TOOLCHAIN_ROOT}/bin/m68k-amigaos-nm" \
-    --ndk "${AMIGA_NDK:-}" \
-    --contain "$HD/spin.ranges" \
-    --folded "$HD/spin-full.folded" --trace "$HD/spin.json"
+[ $fail -eq 0 ] && echo "selftest: PASS" || { echo "selftest: FAIL"; exit 1; }

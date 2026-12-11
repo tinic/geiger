@@ -265,6 +265,23 @@ _Static_assert(offsetof(struct Task, tc_SPLower) == 58,
 _Static_assert(offsetof(struct Task, tc_SPUpper) == 62,
                "vector.S has tc_SPUpper at 62");
 
+/* The profile's records, as geiger-report reads them (its struct formats are
+   named alongside).  A field added or a pad inserted by a compiler changes a
+   size here, and the build stops instead of writing files the reader parses
+   as garbage that still resolves to plausible addresses. */
+_Static_assert(sizeof(struct ProfHeader) == 128, "HDR + HDR4: >28L + >4L");
+_Static_assert(sizeof(struct ProfSample) == 16,  "SAMPLE: >L2H2L");
+_Static_assert(sizeof(struct ProfSeg)    == 8,   "SEG: >2L");
+_Static_assert(sizeof(struct ProfLib)    == 40,  "LIB: >L2H32s");
+_Static_assert(sizeof(struct ProfLVO)    == 8,   "LVO: >L2H");
+_Static_assert(sizeof(struct ProfMark)   == 32,  "MARK: >L28s");
+_Static_assert(sizeof(struct ProfRange)  == 44,  "RANGE: >2L2H32s");
+_Static_assert(sizeof(struct ProfTask)   == 32,  "TASK: >L28s");
+_Static_assert(sizeof(struct ProfWindow) == 12,  "WINDOW: >3L");
+_Static_assert(sizeof(struct ProfLibSeg) == 12,  "LIBSEG: >2L2H");
+_Static_assert(sizeof(struct ProfCall)   == 4 * (1 + PROF_CALL_WORDS), "CALL");
+_Static_assert(sizeof(struct ProfSegTag) == 20,  "the tag libraries embed");
+
 /* Snapshots refused because the stack could not be shown to be one. */
 volatile ULONG              prof_call_refused;
 

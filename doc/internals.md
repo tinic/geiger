@@ -1,182 +1,123 @@
 Geiger internals
 ================
 
-How Geiger samples, why it works the way it does, and how it was validated.
-The user documentation is the README in the top directory; this is the
-background, kept from AmiNetXDuo's tools/profiler where Geiger started.
+How Geiger samples, why it works the way it does, and how to prove it on a
+machine.  The user documentation is the README in the top directory.  Geiger
+started as the profiler of AmiNetXDuo; this is the background from there,
+brought up to date.
 
 
     Geiger [RATE=n] [SAMPLES=n] [CHANNEL=n] [STACK=n] [OUT=file]
-            [FOLDED=file] [TOP=n] [QUIET] <program> [arguments]
+           [FOLDED=file] [TOP=n] [CALLS=n | CALLSCAN=n] [WATCH=lib/off/len]
+           [QUIET] [SERIAL] <program> [arguments]
+    Geiger ATTACH=<task> [SECONDS=n] ...
+    Geiger SYSTEM [SECONDS=n] ...
 
 Geiger loads a program, records where each of its hunks landed, runs it, and
 samples the program counter a thousand times a second while it runs.  The
 program needs no recompilation, no instrumentation and no cooperation, and it
-does not know it is being profiled.
-
-    Geiger MyProgram somefile.dat
-    Geiger OUT=RAM:p.prof RATE=2000 MyProgram somefile.dat
-
-The ranked list of modules is printed on the machine.  OUT= writes the raw
-profile for geiger-report on a cross-development host, which adds function
-names from the executable's symbols.
+does not know it is being profiled.  The ranked list of modules (and, when the
+program has symbols, of functions) is printed on the machine.  OUT= writes the
+raw profile for geiger-report on a development host.
 
 
-A REPRODUCIBLE AMIBERRY RUN
+HOW A SAMPLE IS TAKEN
+---------------------
+
+One audio channel plays two bytes of silence on repeat at volume zero.  Each
+time Paula reloads it, the DMA raises a level-4 interrupt.  Geiger puts its own
+code in the level-4 autovector itself (vector.S), not in Exec's server chain,
+so the stack pointer is on the CPU's exception frame: the SR and PC are at the
+same offsets on every CPU from the 68000 to the 68060, and on the 68010 and up
+the frame's format word is recorded too, so a frame that is not format 0 is
+caught.  The vector stores the PC, the SR, the format word, the running task
+and the beam position, and chains to Kickstart's handler.
+
+Only one sampler may run on a machine at a time: two would both interpose on
+the level-4 vector, and the one stopping second would restore the other's
+unloaded handler.  A public semaphore ("Geiger sampler") marks a running one,
+and a second Geiger refuses.
+
+TIME is the beam position (VPOSR:VHPOSR), read first thing in the vector.  It
+wraps once a video frame, so geiger-report rebuilds time by adding one frame at
+every wrap.  That needs two things: the frame length, and samples closer
+together than a frame.  The frame length is measured from the beam at start
+(the highest line it reaches; an NTSC long frame reaches line 262, a PAL one
+line 312), because ExecBase's VBlankFrequency describes how the machine booted,
+not what the display is doing now.  The second is why RATE= is at least 100.
+A vertical-blank server counts real frames independently; the report compares
+the two counts, and a disagreement means the time base is wrong.
+
+A profile taken with an older Geiger on an NTSC machine was timed with a PAL
+frame, 19% long.  geiger-report corrects it from the samples (none of them past
+line 262) and says so.
+
+
+A REPRODUCIBLE EMULATOR RUN
 ---------------------------
 
-Do not profile with Amiberry's JIT.  Make the setting explicit and check the
-emulator log rather than relying on a quickstart profile's current default:
+Do not profile with the emulator's JIT.  JIT changes both the code the host
+executes and when emulated interrupts see the guest PC; a profile taken with
+it is not an m68k instruction profile.  With Amiberry:
 
     export AMINETXDUO_AMIBERRY_EXTRA=cachesize=0
     # after the run: the Amiberry log must contain `JIT=0`
 
-JIT changes both the code the host executes and when emulated interrupts see
-the guest PC.  A profile taken with it is not an m68k instruction profile.
+Prove the sampler on the exact emulator, ROM and CPU before using it on a
+workload:
 
-Prove the sampler on the exact emulator, ROM and CPU profile before using it
-on a workload:
+    make
+    test/selftest.sh -r ../AmiNetXDuo/tools/amiberry-run.sh -m A500
+    test/selftest.sh -r ../AmiNetXDuo/tools/amiberry-run.sh -m A1200
 
-    cmake -S . -B build/prof \
-        -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-m68k-amigaos.cmake \
-        -DCMAKE_BUILD_TYPE=Release -DAMINETXDUO_LTO=OFF
-    cmake --build build/prof --parallel --target Geiger geigerspin
-    AMINETXDUO_AMIBERRY_EXTRA=cachesize=0 \
-        test/selftest.sh -b build/prof -m A1200
-
-The final `containment and proportionality` section must say `0 failures,
-PASS`.  A plausible ranking without that proof is not evidence; an exception
-frame read at the wrong offset still resolves to plausible-looking addresses.
-
-For the repository's matched network workload, take the plain control and the
-profile with every other input held constant:
-
-    export AMINETXDUO_FITZ_PEER=user@third-machine
-    export AMINETXDUO_AMIBERRY_EXTRA=cachesize=0
-    tests/perf/run-stackprof.sh -s ours -p -T receive-plain \
-        -b build/prof -m A1200 -k 2048 -C 32768 -r 3
-    tests/perf/run-stackprof.sh -s ours    -T receive-prof  \
-        -b build/prof -m A1200 -k 2048 -C 32768 -r 3
-
-The peer must be a third physical machine, as run-stackprof.sh explains.  Set
-`AMINETXDUO_FASTMEM` explicitly when memory is part of the comparison; `8` is
-the ordinary accelerated A1200 arm and `0` is a materially different machine.
-Never run two emulator measurements on the same host at once.  Interleaving
-controls slow drift, but it cannot repair simultaneous CPU contention.
-
-Keep the scope of the result with the profile.  Amiberry currently does not
-reproduce the reported AmiNetXDuo versus AmiTCP_NG receive-throughput gap seen
-on real X-Surf-100 hardware: under emulation AmiNetXDuo is faster.  An Amiberry
-profile can therefore disprove an explanation of the emulated run, but it
-cannot establish the cause of that hardware-only gap.  That requires a profile
-from affected hardware, or a separate measurement that first reproduces the
-same direction and approximate size of the gap.
+It runs both self-tests (below) and ends with `selftest: PASS`.  A plausible
+ranking without that proof is not evidence; an exception frame read at the
+wrong offset still resolves to plausible-looking addresses.
 
 
-A REPRODUCIBLE REAL-HARDWARE RECEIVE RUN
-----------------------------------------
+ON REAL HARDWARE
+----------------
 
-Use the same non-LTO `build/prof` binaries configured above.  Copy these four
-files to the real Amiga without changing them:
+Copy Geiger, geigerspin and geigerchain to the machine, and prove the sampler
+on its CPU first:
 
-    build/prof/./Geiger
-    build/prof/./geigerspin
-    build/prof/src/tools/iperf
-    build/prof/src/bsdsocket/bsdsocket.library
+    Geiger OUT=RAM:spin.prof geigerspin RANGES=RAM:spin.ranges
+    Geiger CALLS=8 OUT=RAM:chain.prof geigerchain
 
-Install that library for the run and reboot so the loaded library is certainly
-the file whose map and objects remain in `build/prof`.  Prove the sampler on
-the real CPU before measuring the stack.  On a stock 14 MHz A1200, open a
-dedicated shell and run:
+Bring the files back and check them as the README's "Proving it" shows.  Both
+must end in PASS.
 
-    C:ChangeTaskPri 5
-    C:Geiger RATE=200 OUT=RAM:spin.prof \
-        C:geigerspin SCALE=4 RANGES=RAM:spin.ranges
+On a busy machine, background tasks can preempt geigerspin enough to fail its
+proportionality check even when every sampled PC is correct.  Run the check
+from a shell at priority 5 (C:ChangeTaskPri 5) and close that shell after.
+The priority is part of validating the sampler, not of any measurement: do not
+raise it for a real workload, which would change the scheduling being
+measured.
 
-Bring `spin.prof` and `spin.ranges` back to the build host and run the
-`geiger-report --contain` command printed by `test/selftest.sh`, with
-paths changed to those two files.  Require `0 failures, PASS` here too, then
-close the dedicated shell.
+Then measure a workload twice, without and with Geiger, and keep both: the
+plain run is the time, the profiled one supplies the shares and shows what the
+profiler cost.  Measured on an A3000 (68060, 50 MHz) at 1000 Hz with
+CALLSCAN=32:
 
-The temporary priority is part of validating the sampler, not part of the
-measurement.  On a networked stock A1200, background stack tasks can preempt
-`geigerspin` enough to fail its proportionality check even when every sampled PC
-is correct.  Priority 5 keeps the validation kernels running for their intended
-intervals; `SCALE=4` supplies enough samples at 200 Hz to make their shares
-stable.  Do not raise the shell priority for `iperf` or any real workload: that
-would change the scheduling behaviour being measured.
+    lha a, SYS:Libs and SYS:Devs     14.4 s -> 14.82 s    +3%
+    fetch, 32 MB over HTTP           27.3 s -> 27.50 s    +1%
+    List SYS: ALL                     8.7 s ->  9.22 s    +6%
 
-For TCP receive, run the same transfer twice.  On the Amiga, the plain control
-is:
+On a slow machine that is CPU-bound already (a stock 14 MHz A1200 receiving
+from the network, say), start at RATE=200: it still gave 4000 samples over
+twenty seconds there, without making the sampler a leading cost.  The right
+rate is a measured property of the machine, not its model name.
 
-    C:iperf -s -p 5001 -t 40
+Size SAMPLES= for the whole command, not just the interesting part: Geiger
+starts sampling before the program does and stops after it returns.  Once the
+buffer is full, sampling continues only as a dropped-sample count, and the
+report says the tail is missing.
 
-Start it first, then on a separate Linux machine run iperf 2 (not iperf3):
-
-    iperf -c AMIGA_ADDRESS -p 5001 -t 30 -l 4096
-
-For the sampled arm, replace only the Amiga command:
-
-    C:Geiger QUIET RATE=200 SAMPLES=8000 \
-        OUT=RAM:iperf-rx.prof FOLDED=RAM:iperf-rx.folded \
-        C:iperf -s -p 5001 -t 40
-
-The repository's independent peer can replace the Linux iperf client while
-keeping the payload length explicit:
-
-    python3 tests/tools/iperfpeer.py send tcp AMIGA_ADDRESS \
-        --port 5001 --seconds 30 --length 4096
-
-Copy `iperf-rx.prof` back into the same checkout and resolve the executable and
-the cooperating shared library from that exact build:
-
-    LIBSPEC="exe=build/prof/src/bsdsocket/bsdsocket.library,"
-    LIBSPEC="${LIBSPEC}map=build/prof/src/bsdsocket/bsdsocket.library.map,"
-    LIBSPEC="${LIBSPEC}objdir=build/prof/src/bsdsocket"
-    host/geiger-report iperf-rx.prof \
-        --exe build/prof/src/tools/iperf \
-        --map build/prof/src/tools/iperf.map \
-        --objdir build/prof/src/tools \
-        --lib "$LIBSPEC"
-
-Keep the plain and sampled throughput beside the profile.  Also record the
-Amiga model, CPU and clock, accelerator, Fast RAM, card, SANA-II device name
-and version, AmiNetXDuo commit and build options, Linux `iperf --version`, and
-both exact commands.  Without those fields an emulator result or a different
-driver can accidentally be compared with the hardware-only failure.
-
-The profiler normally adds about four percent to wall time.  The plain run is
-therefore the throughput number; the sampled run supplies shares and a check
-that its overhead stayed modest.  `geiger-report` also reports true idle time
-from the saved exception SR: Exec's idle `stop #$2000` is SR $2000.  Do not
-infer idle from a task's blocked wall time or from the hottest Exec address.
-
-The configuration above deliberately makes a non-LTO diagnostic build.  An
-LTO binary is valid to sample, and global/assembly symbols still resolve.  Its
-file-static functions live in temporary `*.ltrans.o` objects, however, and
-those objects are gone by report time.  The reporter marks those samples
-`UNRESOLVED` rather than assigning them a plausible wrong name.  No-LTO keeps
-the ordinary object files and gives the complete function ranking.  It is a
-diagnostic build, so compare its timing only with its own plain control.
-
-`RATE=200` is deliberate for the stock 14 MHz 68EC020.  The 1000 Hz default
-is useful on a faster accelerator, but asks this machine to take an interrupt
-every millisecond while it is already CPU-bound.  A 200 Hz physical receive
-profile still collected 4000 samples over twenty seconds and resolved the hot
-path without turning the sampler into a leading cost.  Always keep the plain
-control: the appropriate rate is a measured property of the machine, not its
-model name.
-
-Size `SAMPLES` for the whole command, not just the peer's transfer.  `Geiger`
-starts before `iperf` accepts and stops after `iperf` returns, so a 30-second
-peer at 200 Hz needs more than 6000 slots; the 8000 above leaves ten seconds
-for startup and teardown and costs 128 KB.  Once the buffer is full, sampling
-continues only as a dropped-sample count.  A report saying all requested slots
-were stored followed by a few hundred dropped samples normally means this
-tail exceeded the buffer; it does not mean the interrupt handler missed that
-many samples.  Raise `SAMPLES`, subject to the machine's free-memory limit,
-and require the stored timestamps to span the workload before interpreting
-the shares.
+LTO: an LTO binary is valid to sample, and its global and assembly symbols
+resolve.  Its file-static functions live in temporary objects that are gone by
+report time, and the report shows those samples as UNRESOLVED rather than
+giving them a plausible wrong name.  Build without LTO for the complete
+function list, and compare its timing only with its own plain run.
 
 
 WHAT IT CAN PROFILE
@@ -184,20 +125,27 @@ WHAT IT CAN PROFILE
 
 Anything the CPU executes while the program runs, wherever it is:
 
-  * The program's own code, by hunk, relocated back to link-time addresses.
+  * The program's own code, by hunk, relocated back to link-time addresses,
+    whatever compiled it.  A stripped program's functions are found from its
+    own call instructions and named sub_<offset>.
   * Kickstart.  Every AmigaOS library is a jump table, so exec.library/Forbid
     is named as exec.library/Forbid rather than as an address in ROM.
   * Shared libraries and devices, including ones loaded from disk while the
-    program runs and ones with no symbols at all, those are named by module.
+    program runs and ones with no symbols at all; those are named by module.
   * Inside a shared library, by function, if the library cooperates.  See
-    SEEING INSIDE A SHARED LIBRARY below; without it a library is one bar.
-  * Interrupt handlers, including the SANA-II driver's receive path: sampling
-    is at level 4, which can interrupt a level-2 or level-3 handler.
+    SEEING INSIDE A SHARED LIBRARY below.
+  * Interrupt handlers up to level 3: sampling is at level 4.
   * Any number of tasks and processes at once.  Each sample records which task
-    was running, so the profile splits by thread.
-
-There is no list of things it cannot look inside.  It does not instrument
-anything, so there is nothing for it to fail to instrument.
+    was running; a Shell process is named after its program too
+    ("Background CLI [httpd]"), and with ATTACH= or SYSTEM that program's own
+    hunks are named after it.
+  * Call stacks, with CALLS= (the frame-pointer chain) or CALLSCAN= (a copy of
+    the top of the stack, for code without frame pointers).  The host checks
+    every return address against the call instruction that must precede it.
+  * Idle time.  Exec's idle loop is a STOP #$2000, so a sample there has SR
+    $2000 exactly, with the PC in exec.library, or in the CPU support library
+    (68040/68060.library), which replaces the idle loop with its own STOP.  On
+    an A3000 with 68060.library every idle sample is 68060.library+$804.
 
 
 WHAT IT CANNOT PROFILE
@@ -205,28 +153,21 @@ WHAT IT CANNOT PROFILE
 
   * Code inside Exec's Disable().  Disable() turns interrupts off, so nothing
     is sampled there and that time is charged to whatever runs next.  This is
-    MEASURED rather than assumed: every sample carries a timestamp, so the
-    report says what fraction of the run was never sampled and where the
-    longest gaps were.  Forbid()/Permit() does not mask interrupts and is
-    sampled normally.
+    MEASURED rather than assumed: the samples carry the time, so the report
+    says how much of the run they do not account for at the programmed rate,
+    and where the longest gaps were.  Forbid()/Permit() does not mask
+    interrupts and is sampled normally.
 
-  * Code inside a level-5 or level-6 interrupt handler, disk sync, serial
+  * Code inside a level-5 or level-6 interrupt handler: disk sync, serial
     receive, CIA-B.  A level-4 interrupt cannot preempt those.  It shows up as
-    a gap, and the gap is reported.
+    unsampled time.
 
-  * Call stacks.  This is a flat PC sampler: it records where the CPU was, not
-    how it got there.  The exports below make a hierarchy out of what a sample
-    does carry (task, context, module, function) rather than pretending to a
-    call graph.
+  * The callers of supervisor code.  Samples in supervisor mode (interrupt
+    handlers, Exec, the CPU support library) record no call stack.
 
-  * A program that calls Exit() rather than returning.  Geiger runs the
-    program in its own process with RunCommand(), so Exit() unwinds past it and
-    the profile is not written.  It says so when it happens.
-
-  * A program that does not return at all.  A resident DOS handler, `fitz
-    mount`, is sampled correctly and forever, and nothing is written because
-    the run never ends.  Break it and it returns normally: the handler and the
-    profiler are the same process, so a CTRL-C to that task reaches both.
+  * A program that does not return at all, such as a resident DOS handler.
+    It is sampled correctly and forever, and nothing is written because the
+    run never ends.  Break it (CTRL-C) and Geiger writes what it has.
 
   * A program that wants all four audio channels.  See below.
 
@@ -234,17 +175,19 @@ WHAT IT CANNOT PROFILE
 THE AUDIO CHANNEL
 -----------------
 
-The sampling interrupt comes from an audio channel: two bytes of silence on
-repeat at volume zero, and the DMA raises an interrupt each time it reloads.
-Channel 3 by preference, then 2, 1, 0, and the channel is allocated through
-audio.device so a program that wants it can have it.  CHANNEL=n demands one.
+The channel is allocated through audio.device, channel 3 by preference, then
+2, 1, 0; CHANNEL=n demands one.  If every channel is taken, Geiger refuses to
+sample rather than fighting for the hardware.
 
-If every channel is taken, Geiger refuses to sample rather than fighting for
-the hardware and reporting whatever comes out.  If a program takes the channel
-back mid-run, audio.device gives it to a higher-precedence claimant without
-asking, a vertical-blank watchdog notices the rate collapse and the report
-says so.  A profile of half a program that looks like a profile of all of it is
-the failure this tool exists to avoid.
+Geiger allocates at precedence 0, the normal application level, so a program
+that wants the channel with a higher precedence takes it, which is right: the
+program under test matters more than the measurement.  audio.device then
+resets the channel and puts its own interrupt vector back.  Geiger notices both
+ways: the vertical-blank watchdog sees the sampling rate collapse, and at the
+end the audio vector is no longer Geiger's.  The report says the channel was
+taken back, and Geiger leaves that channel's hardware and vector to the new
+owner instead of resetting them.  A profile of half a program that reads like
+a profile of all of it is the failure this tool exists to avoid.
 
 A CIA timer is not an alternative.  Two were tried and both stopped mid-run,
 having produced enough correct samples to rank functions convincingly.
@@ -253,62 +196,59 @@ having produced enough correct samples to rank functions convincingly.
 THE RATE
 --------
 
-1000 Hz on a 68010 and up, 250 Hz on a plain 68000, and RATE= overrides both.
-Those are general defaults, not a recommendation for a saturated stock A1200;
-the real-hardware receive procedure above starts that machine at 200 Hz.
-
-WHAT THAT COSTS, measured rather than estimated, geigerspin timing itself with
-and without the profiler attached, under FS-UAE:
+1000 Hz on a 68010 and up, 250 Hz on a plain 68000; RATE= sets 100 to 14000.
+What that costs, measured with geigerspin timing itself under FS-UAE:
 
     68EC020, 14 MHz, 1000 Hz    12.52 s -> 13.00 s      3.8%
     68000,    7 MHz,  250 Hz    16.66 s -> 17.30 s      3.8%
 
 which is about 38 us per interrupt on the 020 and 150 us on the 68000, most of
-it Exec's own level-4 dispatch rather than the eleven instructions in the
-vector.  The two defaults land on the same figure because the 68000 is roughly
-four times slower and samples four times less often.
+it Exec's own level-4 dispatch rather than the vector.  The cost falls on
+whatever is running, so it is spread across the profile roughly in proportion
+to the shares being measured and moves the ranking very little.  It does
+inflate absolute wall clock, so time a program with the profiler off.
 
-Four percent is worth knowing and is not worth much worrying about: the cost
-falls on whatever is running, so it is spread across the profile roughly in
-proportion to the shares being measured and moves the RANKING very little.  It
-does inflate absolute wall clock, so time a program with the profiler off.
-Halve RATE= to halve the cost.
+Geiger itself costs about 1.6 s at start (allocating, scanning the libraries,
+proving the sampling rate over eight short windows) and a moment at the end.
+Its output goes to the serial port only with SERIAL: RawPutChar() waits for
+every byte, a millisecond a character at 9600 baud.
 
 SAMPLES= caps the buffer.  By default Geiger takes at most a third of free
-memory: 16 bytes a sample, so 1000 Hz fills 16 KB a second.
+memory: 16 bytes a sample, plus 4 bytes a stack word with CALLS/CALLSCAN.
 
 
 THE HOST SIDE
 -------------
 
     geiger-report profile.prof --exe MyProgram --map MyProgram.map \
-        --objdir <where the .obj files are> --ndk <NDK include dir>
+        --objdir <the directory the link ran in>
 
 Function names need the executable's symbols, which is why this half runs on
 the machine that built the program.  It recovers file-static functions too, by
 walking the linker map for where each object landed and running nm on that
-object, without that, every sample in a static lands silently on the
-preceding global.
+object; without that, every sample in a static lands on the preceding global.
+geiger-report --guide explains everything else: the next-step hints, --json,
+--function, --diff, --timeline, and how to read the warnings.
 
-    geiger-report fitz.prof --ndk <NDK include dir> \
+    geiger-report app.prof --exe App \
         --lib exe=<the library file>,map=<its map>,objdir=<its objects>
 
 names functions inside a shared library as well, for a library that
-cooperates.  --lib is repeatable and each one is checked the same way the
+cooperates.  --lib is repeatable and each one is checked the way the
 executable is: if the file's hunk sizes are not the ones the run recorded, it
-says so and that library stays named by module rather than resolving every
+says so and that library stays named by module, rather than resolving every
 address in it to a wrong name out of somebody else's build.
 
 
 SEEING INSIDE A SHARED LIBRARY
 ------------------------------
 
-A profile of a real application spends most of its time in libraries, and
+A profile of a real application spends much of its time in libraries, and
 naming that time needs the same two things the program itself needs: where the
 hunks landed, and the symbols.
 
 The symbols are the library's own file, which is what --lib takes.  Where the
-hunks landed is the problem.  A library base is a private struct, Exec
+hunks landed is the problem.  A library base is a private struct: Exec
 publishes struct Library at the front and nothing after it, so the seglist,
 which every library has because Expunge must return it, sits at an offset only
 that library's own source knows.  Reading it from a hard-coded number would be
@@ -318,48 +258,42 @@ like a segment header, still produce hunk bases, and still resolve every
 address in the library to a wrong and entirely plausible name.
 
 So the library says where it is, in a record that identifies itself.  Five
-longwords anywhere in its own positive half, at any word boundary, a magic,
+longwords anywhere in its own positive half, at any word boundary: a magic,
 its own size, the base it is embedded in, the seglist, and a sum that makes the
 five add to zero.  (Any WORD boundary: a longword on m68k is aligned to two
-bytes, so a record of longwords is four-aligned only by luck, and scanning in
-steps of four finds nothing and looks exactly like a library carrying no tag.)
-Geiger scans for it, refuses one whose base is not the base it was found in
-(which is what rejects a copy that has been moved, such as a cloned library
-base), and then checks the seglist it was given against something it already
-knew: the hull of that library's own jump-table targets must lie inside the
-hunks the walk produced.  A seglist that fails that is discarded.
+bytes, so a record of longwords is four-aligned only by luck.)  Geiger scans
+for it, refuses one whose base is not the base it was found in (which rejects
+a copy that has been moved, such as a cloned library base), and then checks
+the seglist against something it already knew: the hull of that library's own
+jump-table targets must lie inside the hunks the walk produced.  A seglist that
+fails that is discarded.
 
-struct ProfSegTag in prof.h is the whole convention.  A library adopting it
-needs no header from here: declare five longwords, fill them in at init, and
-if the base is ever cloned fix up the base field and the sum in the clone.
+struct ProfSegTag in src/sampler.h is the whole convention.  A library adopting
+it needs no header from here: declare five longwords, fill them in at init,
+and if the base is ever cloned fix up the base field and the sum in the clone.
 
-A LIBRARY THAT DOES NOT CARRY ONE IS STILL NAMED, by module, from the hull of
-its jump-table targets, which is what it has always been and what every
-third-party library will be.  The difference is a bar labelled with the
-library's name against a list of its functions.
+A library that does not carry one is still named, by module, from the hull of
+its jump-table targets, which is what every third-party library will be.  The
+difference is a bar labelled with the library's name against a list of its
+functions.
 
 
-Two exports, for viewers that already exist:
+EXPORTS
+-------
 
-    --folded out.txt     one line per unique stack, "a;b;c <count>".
-                         speedscope.app reads it directly and gives icicle,
-                         left-heavy and sandwich views; so do flamegraph.pl and
-                         inferno.
+    --html out.html      the interactive page: timeline, flame graph, code.
+    --folded out.txt     one line per unique stack, "a;b;c <count>", for
+                         speedscope.app, flamegraph.pl or inferno.
+    --trace out.json     Chrome Trace Event JSON, a real timeline, for
+                         ui.perfetto.dev or speedscope.app.
 
-    --trace out.json     Chrome Trace Event JSON.  ui.perfetto.dev and
-                         speedscope.app both read it, and it is a real
-                         timeline rather than an aggregate, if two threads
-                         alternate per packet, this shows the switch rate on
-                         its face.
+With call stacks (CALLS= or CALLSCAN=) the folded stacks are real call stacks:
+task, then the callers outermost first, then the function.  Without them they
+are "task;context;module;function", a hierarchy the sample itself carries:
+every level is measured, none of it is inferred, and it is not a call stack.
 
-Geiger itself can write the folded file with FOLDED=, at module rather than
-function granularity, so a machine with no cross-development host attached can
-still produce something a browser will draw.
-
-The folded stacks are "task;context;module;function".  THAT IS NOT A CALL
-STACK.  A PC sampler records one address, so a literal folded stack would be
-one frame deep and an icicle graph of it would be a bar chart.  Every level of
-this hierarchy is measured; none of it is inferred.
+Geiger can write the folded file itself with FOLDED=, so a machine with no
+development host attached can still produce something a browser will draw.
 
 
 PROVING IT
@@ -372,17 +306,19 @@ somewhere, resolves to some function, and ranks it convincingly.
 
 geigerspin is the answer to that.  It is an ordinary program that links nothing
 from the profiler, and it writes the exact byte range of each of its assembly
-kernels from the linker's own labels:
+kernels from the linker's own labels.  geiger-report --contain checks that the
+samples landed inside the kernels that were running, and that each kernel's
+share of the samples matches its share of the wall clock the program measured
+for itself.  A wrong frame offset scores approximately zero rather than a bit
+less.
 
-    Geiger OUT=RAM:spin.prof geigerspin RANGES=RAM:spin.ranges
-    geiger-report RAM:spin.prof --contain RAM:spin.ranges ...
+geigerchain does the same for call stacks: its call chains are known, and
+--expect-stack checks every sample in its leaf against them.
 
-which checks that the samples landed inside the kernels that were running, and
-that each kernel's share of the samples matches its share of the wall clock the
-program measured for itself.  A wrong frame offset scores approximately zero
-rather than a bit less.
+Run both on your own machine before believing anything this tool tells you
+about it.  They take about half a minute and need nothing but the binaries.
 
-Run it on your own machine before believing anything this tool tells you about
-it.  It takes about twenty seconds and needs nothing but the two binaries.
+make check runs the report's side of these and more against profiles recorded
+on real hardware and in emulators, with no Amiga needed.
 
 SPDX-License-Identifier: MIT
