@@ -79,6 +79,9 @@ CCK_LINE = 227
 
 CPU_LIBS = ("68040.library", "68060.library")
 IDLE_MODULES = ("exec.library",) + CPU_LIBS
+# Code a program traps into: an exception frame at the top of the supervisor
+# stack says which program instruction it was.
+TRAP_MODULES = CPU_LIBS + ("fpsp.resource",)
 
 # A sample near no jump-table target is named by the nearest preceding one only
 # if it is NEAR one.  Kickstart entry points are dense enough that 12 KB is
@@ -1550,13 +1553,38 @@ def folded_stacks(prof, res, samples):
     return out
 
 
+def trap_frame(words):
+    """The program PC that trapped, from the top four longwords of the
+    supervisor stack a supervisor sample records: the exception frame user
+    code pushed when it trapped (format 0, 8 bytes; 2/3, 12; 4, 16), with a
+    user-mode SR.  None when there is none."""
+    if len(words) < 4 or not any(words[:4]):
+        return None
+    b = struct.pack(">4L", *words[:4])
+    for size, formats in ((8, (0,)), (12, (2, 3)), (16, (4,))):
+        sr, pc, fv = struct.unpack_from(">HLH", b, 16 - size)
+        if (fv >> 12) in formats and not sr & 0x2000 and not pc & 1 and pc:
+            return pc
+    return None
+
+
 def sample_chain(prof, res, index):
     """Return addresses of the callers of sample `index`, innermost first,
-    or [] when the profile has no stacks or this sample has none."""
+    or [] when the profile has no stacks or this sample has none.
+
+    A sample in a CPU support library (FPU emulation, 68060.library) is code
+    the program trapped into: its "caller" is the instruction that trapped,
+    read from the exception frame at the top of the supervisor stack."""
     if not prof.stacks or index >= len(prof.stacks):
         return []
-    if prof.samples[index][1] & 0x2000:     # supervisor: none recorded
-        return []
+    pc, sr = prof.samples[index][0], prof.samples[index][1]
+    if sr & 0x2000:
+        if res.is_idle(pc, sr) or res.resolve(pc)[1] not in TRAP_MODULES:
+            return []
+        upc = trap_frame(prof.stacks[index])
+        if upc is None or "unattributed" in str(res.resolve(upc)[1]):
+            return []
+        return [upc + 2]                    # named two bytes back: upc itself
     return res.call_chain(prof.stacks[index], prof.stack_mode == 1)
 
 

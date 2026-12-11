@@ -356,6 +356,41 @@ with tempfile.TemporaryDirectory() as d:
     assert "callscan-shallow" in got, got
 PY
 
+check "time in a CPU support library is charged to the program instruction that trapped" "$PY" - "$R" "$NM" <<'PY'
+import importlib.machinery, importlib.util, json, os, struct, subprocess, sys, tempfile
+R, NM = sys.argv[1], sys.argv[2]
+loader = importlib.machinery.SourceFileLoader("gr", R)
+spec = importlib.util.spec_from_loader("gr", loader); gr = importlib.util.module_from_spec(spec); loader.exec_module(gr)
+p = gr.Geiger("chain.prof")
+res = gr.Resolver(p, None, {}, [], NM)
+leaf = None
+for line in subprocess.run([NM, "build/geigerchain"], capture_output=True, text=True).stdout.splitlines():
+    f = line.split()
+    if len(f) == 3 and f[2] == "_chain_leaf":
+        leaf = p.segs[0][0] + int(f[0], 16) + 8          # run-time address, inside the leaf
+picked = [k for k, s in enumerate(p.samples)
+          if s[1] & 0x2000 and s[1] != 0x2000 and res.resolve(s[0])[1] in gr.TRAP_MODULES]
+assert picked, "no supervisor sample in a CPU support library"
+# A format-0 frame at the top of the supervisor stack: SR $0000, the PC, $0000.
+frame = struct.unpack(">2L", struct.pack(">HLH", 0x0000, leaf, 0x0000))
+blob = bytearray(open("chain.prof", "rb").read())
+depth = p.stack_depth; stk = len(blob) - p.stored * depth * 4
+for k in picked:
+    struct.pack_into(">4L", blob, stk + k * depth * 4, 0, 0, *frame)
+with tempfile.TemporaryDirectory() as d:
+    f = os.path.join(d, "trap.prof"); open(f, "wb").write(blob)
+    out = subprocess.run([sys.executable, R, f, "--nm", NM, "--exe", "build/geigerchain",
+                          "--map", "build/geigerchain.map", "--objdir", ".", "--allow-stale",
+                          "--allow-unresolved", "--json", "-"], capture_output=True, text=True).stdout
+    doc = json.loads(out)
+    assert doc["status"] == "ok", doc["quality"]["warnings"]
+    rows = [(k, v) for k, v in doc["callgraph"].items() if k.startswith("68060.library")]
+    assert rows and any(c["name"] == "chain_leaf" for c in rows[0][1]["callers"]), rows
+# Without a frame (the profile as recorded) there is no such caller.
+assert gr.trap_frame([0, 0, 0, 0]) is None
+assert gr.trap_frame([0, 0, 0x20000000, 0x10000000]) is None     # supervisor SR: not user code
+PY
+
 # The same checks must reject what is wrong.
 "$PY" -c "
 for l in open('spin.ranges'):

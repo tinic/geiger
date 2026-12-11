@@ -93,7 +93,7 @@ _prof_vector:
         move.l  d0,d2                   | d2 = longwords still to write
         move.w  sp@(32),d1              | SR
         btst    #13,d1
-        bne     .Lstk_fill              | supervisor: nothing to record
+        bne     .Lstk_sup               | supervisor: the top of its stack
         move.l  _prof_taskptr,a1
         move.l  a1@,d1                  | SysBase->ThisTask
         beq     .Lstk_fill
@@ -141,6 +141,27 @@ _prof_vector:
         bne     .Lstk_copy
         bra     .Lstk_done
 
+| A supervisor sample records the top four longwords of the supervisor
+| stack instead.  When user code traps -- an FPU instruction the 68040/060
+| emulates, a Line-A, a TRAP -- the CPU switches to the supervisor stack,
+| which is empty in user mode, so that exception's frame (SR, the PC that
+| trapped, the format word) is the top of it, however much the handler has
+| pushed since.  The host decodes it and charges the handler's time to the
+| program line that trapped.  Always readable: SysStkUpper is the top of
+| Exec's supervisor stack, and sixteen bytes below it are inside it.
+.Lstk_sup:
+        move.l  _prof_ssp_upper,d1
+        beq     .Lstk_fill
+        cmp.l   #4,d2
+        bcs     .Lstk_fill              | depth under four: nothing fits
+        move.l  d1,a2
+        suba.w  #16,a2
+        move.l  a2@+,a0@+
+        move.l  a2@+,a0@+
+        move.l  a2@+,a0@+
+        move.l  a2@+,a0@+
+        subq.l  #4,d2
+        beq     .Lstk_done
 .Lstk_fill:
         clr.l   a0@+
         subq.l  #1,d2
