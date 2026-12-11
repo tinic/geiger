@@ -332,14 +332,16 @@ b2 = gr.emu68_blocks(ins, grain=2)                           # depth 2: the last
 assert ("1e", "20", 2) in [(x["start"], x["end"], x["samples"]) for x in b2], b2
 PY
 
-check "a CALLSCAN too shallow to reach the return address is reported" "$PY" - "$R" <<'PY'
+check "a CALLSCAN too shallow to reach the return address is reported" "$PY" - "$R" "$NM" <<'PY'
 import json, os, struct, subprocess, sys, tempfile
-R = sys.argv[1]
+R, NM = sys.argv[1], sys.argv[2]
 def notes(f, exe):
-    p = subprocess.run([sys.executable, R, f, "--exe", "build/" + exe, "--map", "build/%s.map" % exe,
+    p = subprocess.run([sys.executable, R, f, "--nm", NM, "--exe", "build/" + exe, "--map", "build/%s.map" % exe,
                         "--objdir", ".", "--allow-stale", "--allow-unresolved", "--json", "-"],
                        capture_output=True, text=True)
-    return [w["code"] for w in json.loads(p.stdout)["quality"]["warnings"]]
+    doc = json.loads(p.stdout)
+    assert doc["status"] == "ok", (f, doc["quality"]["warnings"])   # an error is not "no warning"
+    return [w["code"] for w in doc["quality"]["warnings"]]
 assert "callscan-shallow" not in notes("scan.prof", "geigerchain-nofp")
 assert "callers-missing" not in notes("chain.prof", "geigerchain")
 # The same profile with every stack word replaced by one that is no return
