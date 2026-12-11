@@ -124,6 +124,38 @@ Without them the report shows those samples as UNRESOLVED rather than giving
 them a plausible wrong name.
 
 
+EMU68 (PISTORM)
+---------------
+
+Emu68 translates 68k code into blocks of AArch64 code, up to 256
+instructions each, and takes a 68k interrupt only between blocks.  Every
+sample therefore lands on the first instruction of the block that runs next,
+up to 256 instructions after the cost.  Geiger finds Emu68 through
+devicetree.resource and marks the profile; the report then groups the
+instruction view into blocks.  GRAIN=n shortens the blocks for the run
+(JITCTRL, control register $0EB, bits 24-31), flushes the translation cache
+so the new depth applies, and puts both back at the end.  At GRAIN=8 a
+sample is within 8 instructions of its cost; the program runs a little
+slower meanwhile.
+
+Exact samples would need Emu68's help.  What it has (commit 61a61f7):
+
+- The translator records each 68k instruction's ARM offset in its block
+  (`struct M68KLocalState`, `mls_M68kPtr` and `mls_ARMOffset`), but into one
+  scratch buffer that the next block overwrites.  The unit's `mt_LocalState`
+  field is declared and never set.
+- Core 0 takes ARM interrupts mid-block, and the handler has the exact ARM PC
+  (ELR_EL1).  A unit is found from an address inside its code only on a fault
+  path that already knows the unit's start.
+
+What it would take: keep a compact copy of that table per unit (68k address
+and ARM offset per instruction, about 6 bytes each); a per-core ARM timer on
+core 0 whose handler maps ELR_EL1 to a unit and then to the 68k instruction,
+or charges the block's last 68k PC when ELR_EL1 is in Emu68's own helpers
+(chip RAM access); and a buffer of 68k PCs and SRs that Geiger reads through
+a control register.  That is a change to Emu68, for its maintainer to accept;
+GRAIN is the part that works today.
+
 WHAT IT CAN PROFILE
 -------------------
 
