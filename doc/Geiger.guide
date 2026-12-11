@@ -38,6 +38,10 @@ profiles a program that is already running, found by its task name or by the com
    Geiger SYSTEM SECONDS=5
 
 profiles everything. Without SECONDS=, Ctrl-C stops.
+
+   Geiger CLICK
+
+clicks like a Geiger counter while the CPU works, faster the busier it is, until Ctrl-C. CLICK with a program clicks while that program runs. It plays on Geiger's own audio channel, so it needs Paula's output on the speakers; the samples do not change.
 @endnode
 
 @node Options "Options"
@@ -57,6 +61,7 @@ profiles everything. Without SECONDS=, Ctrl-C stops.
 @{b}GRAIN=n@{ub}          Emu68: at most n instructions per JIT block
 @{b}QUIET@{ub}            print nothing
 @{b}SERIAL@{ub}           copy the output to the serial port too
+@{b}CLICK@{ub}            click while the CPU works, like a Geiger counter
 @endnode
 
 @node Stacks "Call stacks"

@@ -124,6 +124,30 @@ Without them the report shows those samples as UNRESOLVED rather than giving
 them a plausible wrong name.
 
 
+THE CLICK
+---------
+
+CLICK makes the sampling channel audible.  The channel always plays a
+one-word buffer at volume 0; its end is the interrupt.  With CLICK the
+handler also chooses which two chip bytes the channel plays next: silence,
+or +127, -128, one sharp tick.  AUDxLC is latched when the DMA restarts the
+buffer, so the choice applies to the next period, and the length and the
+period never change, so neither does the sampling.  test/selftest.sh proves
+that: the spin test must pass the same containment check with CLICK on.
+
+A sample is idle when the CPU was stopped in the idle loop: supervisor at
+mask 0, at the idle loop's PC.  That PC is learned at start from the rate
+probe's own samples, taken while Geiger waits, so it is Exec's on most
+machines and the CPU library's on a 68060 (which also runs its FPU emulation
+in supervisor mode at mask 0; a test on SR alone would call that idle).
+Every other sample is busy and clicks with probability 1/k, from a
+xorshift32, where k is the power of two that gives about 120 clicks a second
+at full load (8 at 1000 Hz, 2 at 250 Hz).  The intervals are random, as a
+counter's are.  At the end Geiger prints the clicks against the busy
+samples it recorded, and selftest.sh requires them to agree within a
+quarter.  Measured in Amiberry: 765 clicks for 5,822 busy samples on an
+A1200 running geigerspin; 23 for 148 on an idle one over 4 s.
+
 EMU68 (PISTORM)
 ---------------
 

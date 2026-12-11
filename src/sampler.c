@@ -144,6 +144,17 @@ extern ULONG prof_jitctrl_set(VOID);
  * price of seeing inside the blocks; GRAIN= asks for it, nothing else does.
  */
 volatile ULONG prof_jitctrl_val;
+
+/* The click (prof_set_click).  vector.S reads all of these absolute. */
+volatile UWORD   prof_click_on;      /* 0: silent                          */
+volatile UWORD   prof_click_mask;    /* click when (random & mask) == 0    */
+volatile ULONG   prof_click_rng;     /* xorshift32 state, never zero       */
+volatile ULONG   prof_click_reg;     /* &AUDxLC of our channel             */
+volatile ULONG   prof_click_quiet;   /* chip: two zero bytes               */
+volatile ULONG   prof_click_loud;    /* chip: one cycle of a square wave   */
+volatile ULONG   prof_idle_pc;       /* exec's idle PC, 0 if not learned   */
+volatile ULONG   prof_click_count;   /* clicks played                      */
+static BOOL      prof_click_want;
 static ULONG   prof_jit_saved;
 static BOOL    prof_jit_changed;
 static ULONG   prof_grain;
@@ -1143,7 +1154,7 @@ static VOID prof_watchdog_stop(VOID)
 static struct MsgPort  *prof_audio_port;
 static struct IOAudio  *prof_audio_req;
 static BOOL             prof_audio_open;
-static UWORD           *prof_audio_buf;      /* CHIP RAM, two bytes  */
+static UWORD           *prof_audio_buf;      /* CHIP RAM: silence, then the click */
 static struct Interrupt *prof_audio_old;
 static BOOL             prof_audio_held;
 static UWORD            prof_audio_per;
@@ -1223,6 +1234,7 @@ static BOOL prof_audio_start(ULONG ch, ULONG rate_hz)
         prof_err = "no chip memory for the audio buffer";
         return(FALSE);
     }
+    prof_audio_buf[1] = 0x7F80U;        /* +127, -128: one sharp tick */
 
     /* One word per pass: interval = 2 * PER colour clocks.  The floor is the
        shortest period the DMA can service, and it is Paula's, not ours. */
@@ -1894,6 +1906,91 @@ static BOOL prof_start_claimed(ULONG max_samples, ULONG rate_hz, ULONG channel);
 
 /* The machine is claimed for the whole run, and given back on every path
    that does not end with sampling running. */
+VOID  prof_set_click(BOOL on)      { prof_click_want = on; }
+ULONG prof_clicks(VOID)             { return(prof_click_count); }
+ULONG prof_click_odds(VOID)         { return((ULONG)prof_click_mask + 1UL); }
+
+/* Busy samples in the buffer, by the test vector.S makes: the click count
+   should be about this over prof_click_odds(). */
+ULONG prof_busy_samples(VOID)
+{
+const struct ProfSample *s   = (const struct ProfSample *)prof_buf;
+const struct ProfSample *end = (const struct ProfSample *)prof_next;
+ULONG n = 0UL;
+
+    for (; s < end; s++)
+    {
+        if ((s->ps_SR & 0xFF00U) != 0x2000U ||
+            (prof_idle_pc != 0UL && s->ps_PC != prof_idle_pc))
+        {
+            n++;
+        }
+    }
+    return(n);
+}
+ULONG prof_idle_pc_learned(VOID)    { return(prof_idle_pc); }
+
+/*
+ * The probe's samples were taken while Geiger sat in Delay(): the machine was
+ * mostly idle, so the most common PC with a supervisor SR at mask 0 is the
+ * instruction after the idle loop's STOP.  Exec's on most machines, the CPU
+ * library's on a 68060.  A handful of distinct PCs at most, so a small table.
+ */
+static VOID prof_learn_idle(VOID)
+{
+const struct ProfSample *s   = (const struct ProfSample *)prof_buf;
+const struct ProfSample *end = (const struct ProfSample *)prof_next;
+ULONG pc[8], n[8], used = 0UL, i, best = 0UL;
+
+    for (; s < end; s++)
+    {
+        if ((s->ps_SR & 0xFF00U) != 0x2000U)
+        {
+            continue;
+        }
+        for (i = 0UL; i < used && pc[i] != s->ps_PC; i++)
+        {
+        }
+        if (i == used)
+        {
+            if (used == 8UL)
+            {
+                continue;
+            }
+            pc[used] = s->ps_PC;
+            n[used++] = 0UL;
+        }
+        n[i]++;
+    }
+    for (i = 1UL; i < used; i++)
+    {
+        if (n[i] > n[best])
+        {
+            best = i;
+        }
+    }
+    /* Too few to be the idle loop: then every supervisor sample at mask 0
+       counts as idle, which vector.S does when this is 0. */
+    prof_idle_pc = (used != 0UL && n[best] >= 16UL) ? pc[best] : 0UL;
+}
+
+/* About 120 clicks a second at full load, whatever the rate: a crackle that
+   still has gaps in it.  The chance per busy sample is a power of two. */
+static VOID prof_click_arm(VOID)
+{
+ULONG k = 1UL;
+
+    while (k < 32768UL && k * 2UL * 120UL <= prof_actual_rate())
+    {
+        k *= 2UL;
+    }
+    prof_click_mask  = (UWORD)(k - 1UL);
+    prof_click_quiet = (ULONG)prof_audio_buf;
+    prof_click_loud  = (ULONG)prof_audio_buf + 2UL;
+    prof_click_reg   = (ULONG)PROF_AUDLC(prof_ch);
+    prof_click_rng   = *PROF_VPOSR | 1UL;
+}
+
 BOOL prof_start(ULONG max_samples, ULONG rate_hz, ULONG channel)
 {
     if (prof_running)
@@ -2142,6 +2239,12 @@ BOOL             claimed = FALSE;
        between a cursor reset and the counter resets stored one sample against
        zero hits, a header geiger-report refuses as corrupt (stored > taken),
        and a vertical blank in between put a pre-reset count in window 0. */
+    if (prof_click_want)
+    {
+        prof_learn_idle();
+        prof_click_arm();
+    }
+
     Disable();
     prof_next     = (ULONG)prof_buf;
     prof_stk_next = (ULONG)prof_stk;
@@ -2151,6 +2254,12 @@ BOOL             claimed = FALSE;
     prof_vblcount = 0UL;
     prof_nwins    = 0UL;
     prof_winleft  = PROF_WIN_FRAMES;
+    prof_click_count = 0UL;
+    if (prof_click_want)
+    {
+        prof_click_on = 1U;
+        *PROF_AUDVOL(prof_ch) = 48U;
+    }
     Enable();
 
     prof_running = TRUE;
@@ -2165,6 +2274,7 @@ VOID prof_stop(VOID)
     }
 
     prof_remove_vector();
+    prof_click_on = 0U;
 
     /* Did we still have the channel at the end?  audio.device hands it to a
        higher-precedence claimant without asking, which is right, and the one

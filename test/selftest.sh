@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Prove Geiger end to end in an emulator: both self-tests, on one model.
+# Prove Geiger end to end in an emulator: both self-tests and CLICK, on one model.
 #
 #   test/selftest.sh -r RUNNER [-m MODEL] [-c CPU] [-t SECONDS]
 #
@@ -14,7 +14,8 @@
 #   test/selftest.sh -r ../AmiNetXDuo/tools/amiberry-run.sh -m A1200    68020
 #
 # Needs `make` done first, and the toolchain's nm on PATH (or NM=).  Ends with
-# the two verdicts from geiger-report and exits non-zero if either fails.
+# the verdicts from geiger-report and the click count, and exits non-zero if
+# any fails.
 #
 # SPDX-License-Identifier: MIT
 
@@ -48,23 +49,46 @@ done
 
 RUNROOT=$(cd "$(dirname "$RUNNER")/.." && pwd)
 fail=0
+# --allow-stale: the binaries were built moments ago and the profile is
+# theirs, but an emulated machine without a battery clock dates it 1978,
+# which the report's age check would refuse.  Per-model run tags, so runs on
+# two models do not overwrite each other's DH0:.
 run() {     # run <tag> <geiger args>: the profile lands in the runner's DH0
     tag=$1; shift
     echo "==> Geiger $* under $MODEL${CPU:+ (CPU $CPU)}"
-    AMINETXDUO_RUN_TAG=$tag "$RUNNER" -t "$TIMEOUT" -m "$MODEL" ${CPU:+-c "$CPU"} \
+    AMINETXDUO_RUN_TAG=$tag-$MODEL "$RUNNER" -t "$TIMEOUT" -m "$MODEL" ${CPU:+-c "$CPU"} \
         -a "$*" "$BIN/Geiger" "$BIN/geigerspin" "$BIN/geigerchain" > /dev/null
-    echo "$RUNROOT/build/amiberry-testhd-$tag"
+    echo "$RUNROOT/build/amiberry-testhd-$tag-$MODEL"
 }
 
 HD=$(run geiger-spin "OUT=DH0:spin.prof DH0:geigerspin RANGES=DH0:spin.ranges" | tail -1)
 "${PYTHON:-python3}" "$REPORT" "$HD/spin.prof" --nm "$NM" --exe "$BIN/geigerspin" \
-    --map "$BIN/geigerspin.map" --objdir "$HERE" --allow-unresolved \
+    --map "$BIN/geigerspin.map" --objdir "$HERE" --allow-unresolved --allow-stale \
     --contain "$HD/spin.ranges" | tail -1 || fail=1
 
 HD=$(run geiger-chain "CALLS=8 OUT=DH0:chain.prof DH0:geigerchain N=20000" | tail -1)
 "${PYTHON:-python3}" "$REPORT" "$HD/chain.prof" --nm "$NM" --exe "$BIN/geigerchain" \
-    --map "$BIN/geigerchain.map" --objdir "$HERE" --allow-unresolved \
+    --map "$BIN/geigerchain.map" --objdir "$HERE" --allow-unresolved --allow-stale \
     --expect-stack 'chain_leaf<chain_mid<chain_outer_a<main' \
     --expect-stack 'chain_leaf<chain_outer_b<main' | grep '^stacks:' || fail=1
+
+# CLICK: the sampling must not change (the same --contain verdict), and the
+# clicks must be the busy samples at the stated odds: N near B/K, within a
+# quarter.  Geiger prints "N clicks for B busy samples, one chance in K each".
+HD=$(run geiger-click "CLICK OUT=DH0:spin.prof DH0:geigerspin RANGES=DH0:spin.ranges" | tail -1)
+"${PYTHON:-python3}" "$REPORT" "$HD/spin.prof" --nm "$NM" --exe "$BIN/geigerspin" \
+    --map "$BIN/geigerspin.map" --objdir "$HERE" --allow-unresolved --allow-stale \
+    --contain "$HD/spin.ranges" | tail -1 || fail=1
+"${PYTHON:-python3}" - "$HD/stdout.txt" <<'EOF' || fail=1
+import re, sys
+m = re.search(r"(\d+) clicks for (\d+) busy samples, one chance in (\d+)", open(sys.argv[1], errors="replace").read())
+if not m:
+    sys.exit("click: FAIL, Geiger printed no click count")
+n, b, k = map(int, m.groups())
+want = b / k
+ok = b >= 1000 and abs(n - want) <= want / 4
+print("click: %s, %d clicks for %d busy samples, %.0f expected at 1 in %d" % ("PASS" if ok else "FAIL", n, b, want, k))
+sys.exit(0 if ok else 1)
+EOF
 
 [ $fail -eq 0 ] && echo "selftest: PASS" || { echo "selftest: FAIL"; exit 1; }

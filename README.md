@@ -106,6 +106,9 @@ Geiger ATTACH=MyProgram SECONDS=10 OUT=RAM:attach.prof
 
 # Sample every task, library, device, and interrupt on the machine
 Geiger SYSTEM SECONDS=5 OUT=RAM:sys.prof
+
+# Listen to the machine work, like a Geiger counter, until Ctrl-C
+Geiger CLICK
 ```
 
 Inspect a `SYSTEM` profile on the host without an executable:
@@ -204,6 +207,7 @@ host/geiger-report my.prof --exe build/MyProgram --map build/MyProgram.map --obj
 | `GRAIN=`*n* | Emu68 (PiStorm) only: at most *n* instructions per JIT block during the run (`1`–`255`; Emu68 defaults to `256`), so samples land within *n* instructions of the cost. The program runs somewhat slower meanwhile. |
 | `QUIET` | Suppress console output. |
 | `SERIAL` | Mirror output to the serial port (costs ~1 ms/char at 9600 baud). |
+| `CLICK` | Click like a Geiger counter while the CPU works: at random, more often the busier it is (about 120 clicks a second at full load), silent when idle. `CLICK` alone listens to the whole machine until Ctrl-C. The samples do not change. Needs Paula's output on your speakers: Geiger plays on its own sampling channel, not through AHI. |
 
 ### Host: `host/geiger-report`
 

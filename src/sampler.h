@@ -401,6 +401,19 @@ VOID        prof_gap_summary(ULONG *total_cck, ULONG *sampled_cck,
    FALSE, and changes nothing, anywhere but Emu68. */
 BOOL        prof_emu68(VOID);
 BOOL        prof_set_grain(ULONG insns);
+
+/* Sound, the instrument's namesake: the sampling channel clicks at random
+   while the CPU is busy, more often the busier it is, the way a Geiger counter
+   crackles near a source.  Idle is the exec idle loop's PC, learned from the
+   probe's own samples (the machine is waiting then), so it is right on any
+   Kickstart and with a CPU library that moves the idle loop.  Before
+   prof_start().  The samples themselves do not change: the same interrupt
+   at the same rate, with a different two-byte buffer behind the channel. */
+VOID        prof_set_click(BOOL on);
+ULONG       prof_idle_pc_learned(VOID);
+ULONG       prof_clicks(VOID);
+ULONG       prof_click_odds(VOID);
+ULONG       prof_busy_samples(VOID);    /* recorded ones only */
 VOID        prof_restore_grain(VOID);
 
 VOID        prof_log(const char *fmt, ...);

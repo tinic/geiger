@@ -37,11 +37,11 @@
 #define TEMPLATE \
     "RATE/K/N,SAMPLES/K/N,CHANNEL/K/N,STACK/K/N,OUT/K,FOLDED/K,TOP/K/N," \
     "WATCH/K,WATCHMAX/K/N,ATTACH/K,SYSTEM/S,SECONDS/K/N,CALLS/K/N," \
-    "CALLSCAN/K/N,GRAIN/K/N,QUIET/S,SERIAL/S,COMMAND/F"
+    "CALLSCAN/K/N,GRAIN/K/N,QUIET/S,SERIAL/S,CLICK/S,COMMAND/F"
 
 enum { OPT_RATE, OPT_SAMPLES, OPT_CHANNEL, OPT_STACK, OPT_OUT, OPT_FOLDED,
        OPT_TOP, OPT_WATCH, OPT_WATCHMAX, OPT_ATTACH, OPT_SYSTEM, OPT_SECONDS,
-       OPT_CALLS, OPT_CALLSCAN, OPT_GRAIN, OPT_QUIET, OPT_SERIAL, OPT_COMMAND, OPT_COUNT };
+       OPT_CALLS, OPT_CALLSCAN, OPT_GRAIN, OPT_QUIET, OPT_SERIAL, OPT_CLICK, OPT_COMMAND, OPT_COUNT };
 
 /*
  * WATCH=<library>/<hex offset>/<hex length>
@@ -1236,6 +1236,11 @@ int              i;
         return(RETURN_ERROR);
     }
     system  = (BOOL)(opt[OPT_SYSTEM] != 0L);
+    /* CLICK alone is a meter: the whole machine, until Ctrl-C. */
+    if (opt[OPT_CLICK] != 0L && opt[OPT_COMMAND] == 0L && opt[OPT_ATTACH] == 0L)
+    {
+        system = TRUE;
+    }
     show_tasks = (BOOL)(opt[OPT_COMMAND] == 0L);
 
     name[0]  = '\0';
@@ -1248,6 +1253,7 @@ int              i;
         say("  Geiger OUT=RAM:x.prof CALLSCAN=32 MyProgram   keep it for geiger-report");
         say("  Geiger ATTACH=MyProgram SECONDS=10  a program already running");
         say("  Geiger SYSTEM SECONDS=5             the whole machine");
+        say("  Geiger CLICK                        listen to the CPU work, until Ctrl-C");
         say("  Geiger ?   all options;  Geiger.guide and geiger-report --guide explain");
         FreeArgs(rd);
         return(RETURN_ERROR);
@@ -1371,6 +1377,7 @@ int              i;
         prof_set_stacks((ULONG)*(LONG *)opt[OPT_CALLSCAN], TRUE);
     }
 
+    prof_set_click((BOOL)(opt[OPT_CLICK] != 0L));
     if (!prof_start(samples, rate, channel))
     {
         say("Geiger: cannot sample: %s", prof_error());
@@ -1413,6 +1420,20 @@ int              i;
         prof_source(), (long)prof_actual_rate(), (long)prof_capacity(),
         (long)(prof_capacity() * sizeof(struct ProfSample) / 1024UL));
 
+    if (opt[OPT_CLICK] != 0L)
+    {
+        if (prof_idle_pc_learned() != 0UL)
+        {
+            say("Geiger: clicking while the CPU works (idle is $%08lx)",
+                (unsigned long)prof_idle_pc_learned());
+        }
+        else
+        {
+            say("Geiger: clicking while the CPU works (no idle loop seen at"
+                " start: all supervisor time at mask 0 counts as idle)");
+        }
+    }
+
     prof_mark("run");
     if (seg != (BPTR)0)
     {
@@ -1435,6 +1456,15 @@ int              i;
     prof_mark("end");
     prof_stop();
     prof_restore_grain();
+
+    if (opt[OPT_CLICK] != 0L)
+    {
+        say("Geiger: %lu clicks for %lu busy samples, one chance in %lu each%s",
+            (unsigned long)prof_clicks(), (unsigned long)prof_busy_samples(),
+            (unsigned long)prof_click_odds(),
+            prof_drop_count() != 0UL ? " (the clicks went on after the buffer"
+                                       " filled; the busy count did not)" : "");
+    }
 
     if (seg != (BPTR)0)
     {
