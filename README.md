@@ -1,5 +1,7 @@
 # Geiger
 
+<img src="doc/geiger-logo.png" alt="Geiger — a cheerful pixel-art Geiger counter with an Amiga-checkered probe" width="600">
+
 A zero-instrumentation sampling profiler for AmigaOS on 68k.
 
 Geiger runs any AmigaOS program (or attaches to a running task, or samples the whole machine) and captures the program counter 1,000 times a second using a silent audio channel as a hardware timer. No recompiling, no hooks, and no cooperation from the target are required. On the Amiga it prints a module/function table; on your development machine (Linux, macOS, or Windows), `host/geiger-report` turns the capture into an interactive flame graph with timeline slicing, callers/callees, annotated C source, and 68k disassembly.
