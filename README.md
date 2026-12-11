@@ -152,7 +152,8 @@ host/geiger-report my.prof --exe build/MyProgram --map build/MyProgram.map --obj
 |---|---|---|---|
 | **GCC** (`-g`, `-Wl,-Map=...`, `.o` files kept, no `-s`/LTO) | Globals + file-statics | Yes | Yes |
 | **GCC** (`--exe` only, no `--map`) | Globals *(statics fold under preceding global)* | No | Yes |
-| **GCC with LTO** | Globals *(file-statics in temp `*.ltrans.o` marked `UNRESOLVED`)* | Partial | Yes |
+| **GCC with LTO**, `-save-temps` on the link | Globals + file-statics *(from the kept `*.ltrans*.o`)* | No | Yes |
+| **GCC with LTO**, temps deleted | Globals *(file-statics marked `UNRESOLVED`)* | No | Yes |
 | **vbcc** (`-g`) | All symbols from `HUNK_SYMBOL` | No | Yes |
 | **Stripped / third-party binary** (`lha`, `List`, games) | Auto-discovered `sub_<offset>` from call instructions | No | Yes |
 | **Kickstart / 85 libraries & devices** | LVO entry names (`exec.library/AllocMem`, `muimaster.library/MUI_NewObjectA`) | No | No |

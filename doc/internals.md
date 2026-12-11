@@ -114,10 +114,14 @@ buffer is full, sampling continues only as a dropped-sample count, and the
 report says the tail is missing.
 
 LTO: an LTO binary is valid to sample, and its global and assembly symbols
-resolve.  Its file-static functions live in temporary objects that are gone by
-report time, and the report shows those samples as UNRESOLVED rather than
-giving them a plausible wrong name.  Build without LTO for the complete
-function list, and compare its timing only with its own plain run.
+resolve.  Its code, file-static functions included, comes from the link's
+partition objects (`Program.ltrans0.ltrans.o` and on), which the map names and
+GCC deletes after the link.  Add `-save-temps` to the LINK command and they
+stay, next to the output; the binary is byte-identical with and without it,
+and the report then names every function and shows its instructions.  The
+partition objects carry no line table, so an LTO build has no source view.
+Without them the report shows those samples as UNRESOLVED rather than giving
+them a plausible wrong name.
 
 
 WHAT IT CAN PROFILE

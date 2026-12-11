@@ -3708,7 +3708,8 @@ TERMS
   module     the program, or the library/device/resource the code is in.
   X/(after Y)   Kickstart code with no symbol, AFTER entry point Y: a place,
                 not the function Y.  Do not optimise Y for it.
-  UNRESOLVED    a static in an object that could not be found; fix --objdir.
+  UNRESOLVED    a static in an object that could not be found; fix --objdir
+                (an LTO build: link with -save-temps to keep its objects).
 
 PITFALLS
   - A ranking says what is hot, never that something is NOT hot.  Ask
@@ -4579,10 +4580,18 @@ def report(args):
         print("!! preceding global, so this report is not silently wrong -- "
               "but it is")
         print("!! incomplete, and the ranking will move once they resolve.")
-        print("!! --objdir wants the directory the LINK ran in; parents of it "
-              "are searched")
-        print("!! too, so a miss means the tree was moved, or built "
-              "elsewhere, or both.")
+        if any(".ltrans" in o for _, us in problems for o in us):
+            print("!! The missing objects are LTO partitions (*.ltrans*.o).  "
+                  "GCC deletes them")
+            print("!! after the link unless the LINK command has -save-temps; "
+                  "the binary is")
+            print("!! the same with it.  Relink with it and keep them beside "
+                  "the map.")
+        else:
+            print("!! --objdir wants the directory the LINK ran in; parents "
+                  "of it are searched")
+            print("!! too, so a miss means the tree was moved, or built "
+                  "elsewhere, or both.")
         NOTES.add("unresolved-objects", "%d object(s) in the map were not found" % total)
         if not args.allow_unresolved:
             print("!! Refusing. Pass --allow-unresolved to read it anyway.")

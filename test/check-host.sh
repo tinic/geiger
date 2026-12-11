@@ -420,4 +420,12 @@ refuse "a wrong expected chain is rejected" \
 refuse "a profile and the wrong executable are refused" \
     $G chain.prof --exe build/geigerspin --map build/geigerspin.map --objdir .
 
+# A map whose program code came from LTO partitions that GCC deleted: the
+# warning names them and says how to keep them (-save-temps on the link).
+sed 's|build/obj/geigerchain\.o|build/geigerchain.ltrans0.ltrans.o|' build/geigerchain.map > "$OUT/lto.map"
+$G chain.prof --exe build/geigerchain --map "$OUT/lto.map" --objdir . > "$OUT/log" 2>&1
+if grep -q "geigerchain.ltrans0.ltrans.o" "$OUT/log" && grep -q "LINK command has -save-temps" "$OUT/log"
+then echo "ok   deleted LTO partitions are named, with the -save-temps fix"
+else echo "FAIL deleted LTO partitions: no -save-temps advice"; fail=1; fi
+
 [ $fail -eq 0 ] && echo "check-host: PASS" || { echo "check-host: FAIL"; exit 1; }
