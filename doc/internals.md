@@ -208,8 +208,8 @@ whatever is running, so it is spread across the profile roughly in proportion
 to the shares being measured and moves the ranking very little.  It does
 inflate absolute wall clock, so time a program with the profiler off.
 
-Geiger itself costs about 1.6 s at start (allocating, scanning the libraries,
-proving the sampling rate over eight short windows) and a moment at the end.
+Geiger itself costs about 0.7 s at start (allocating, scanning the libraries,
+proving the sampling rate over three short windows) and a moment at the end.
 Its output goes to the serial port only with SERIAL: RawPutChar() waits for
 every byte, a millisecond a character at 9600 baud.
 

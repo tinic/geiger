@@ -192,11 +192,13 @@ VOID prof_restore_grain(VOID)
 #define PROF_MAX_MARKS  64
 #define PROF_MAX_LVO_PER_LIB 640
 
-/* Eight windows of eight ticks each.  Both CIA-B timers passed a single
-   400 ms window and then stopped, so a probe shorter than about a second, or
-   one that only checks the average, accepts a source that will not survive the
-   run. */
-#define PROF_PROBE_WINDOWS  8UL
+/* Three windows of eight ticks.  It was eight windows (1.28 s of every
+   start), from the CIA-B timers, which passed a single 400 ms window and then
+   stopped.  Those sources are gone; the audio channel has never done that.
+   Three windows prove the source starts at its rate, every window is checked
+   on its own, and a source that falters later is caught by the vertical-blank
+   watchdog in every half-second of the run and reported in the profile. */
+#define PROF_PROBE_WINDOWS  3UL
 #define PROF_PROBE_TICKS    8UL
 
 /* The chipset, by hand.  Nothing here opens graphics.library: the tool must
@@ -1014,7 +1016,7 @@ struct Node     *n;
  * This is the running answer to the failure that killed both CIA sources.  A
  * timer that runs correctly for a second and then stops still produces real,
  * correctly sampled PCs, and eight samples rank functions perfectly happily.
- * prof_start() proves the rate over eight windows BEFORE the run; this proves
+ * prof_start() proves the rate over three windows BEFORE the run; this proves
  * it over every window OF the run.  A program that takes the audio channel
  * back halfway through shows up here as a window with no hits in it, and the
  * report says so instead of ranking half a program as if it were all of it.
