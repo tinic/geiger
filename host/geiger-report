@@ -1163,6 +1163,11 @@ class Resolver:
             if got[1] in CPU_LIBS and "/" not in got[0]:
                 got = ("%s/(CPU support: cache control or emulation)" % got[1],
                        got[1])
+            elif got[1] == "fpsp.resource":
+                # The 68040/060 floating-point software package: FPU
+                # instructions, or operands (denormals), the CPU cannot do
+                # in hardware.  17% of POV-Ray on an A3000.
+                got = ("fpsp.resource/(FPU emulation)", got[1])
             self._pc_cache[pc] = got
         return got
 
@@ -1456,9 +1461,14 @@ def gap_report(prof, times, res):
     seen_frames = (times[-1] - times[0]) // prof.frame_cck() if prof.framecck else 0
     # A full buffer stops the samples, not the vertical blank: the frames
     # after the last sample were never missed, so they are not counted.
+    # Slack for both: a stretch with interrupts masked for over a frame
+    # loses vertical blanks (they latch, they do not count), so on a long run
+    # the two can differ by a few frames in thousands without the time base
+    # being wrong -- 3 in 6,592 on an A3000 rendering POV-Ray.
+    slack = max(2, prof.frames // 1000)
     lost_frames = (0 if prof.flags & OVERFLOW
-                   else max(0, prof.frames - seen_frames - 2))
-    extra_frames = max(0, seen_frames - prof.frames - 2)
+                   else max(0, prof.frames - seen_frames - slack))
+    extra_frames = max(0, seen_frames - prof.frames - slack)
 
     return {
         "total": total, "missing": missing, "gaps": gaps[:5],
@@ -4403,7 +4413,7 @@ def report(args):
 
     print("context      %d%% task, %d%% supervisor/interrupt"
           % (100 * (total - supervisor) // total, 100 * supervisor // total))
-    if idle:
+    if idle and idle * 20 >= total:
         print("idle         %d samples (%.1f%%), CPU halted in the idle "
               "loop waiting for" % (idle, 100.0 * idle / total))
         print("             an interrupt.  Every share below is also given "
@@ -4411,6 +4421,9 @@ def report(args):
         print("             samples that were RUNNING; a run that mostly "
               "waited is not a")
         print("             profile of the code, it is a profile of the wait.")
+    elif idle:
+        print("idle         %d samples (%.1f%%), CPU halted in the idle loop"
+              % (idle, 100.0 * idle / total))
     if len(by_task) > 1:
         print("tasks        " + ", ".join(
             "%s %d%%" % (prof.tasks.get(t, "$%08x" % t), 100 * n // total)

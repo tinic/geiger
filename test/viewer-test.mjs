@@ -193,7 +193,12 @@ try {
   const gone = new Promise((ok) => proc.once('exit', ok));
   proc.kill();
   await gone;
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  // Chrome's helpers can still be writing the profile for a moment after
+  // the browser exits.  Cleanup is not what is tested: retry, then leave it.
+  for (let k = 0; k < 10; k++) {
+    try { rmSync(profile, { recursive: true, force: true }); break; }
+    catch (e) { await new Promise((ok) => setTimeout(ok, 300)); }
+  }
 }
 console.log(`viewer: ${fail ? 'FAIL' : 'PASS'}`);
 process.exit(fail);
