@@ -391,9 +391,19 @@ with tempfile.TemporaryDirectory() as d:
     assert doc["status"] == "ok", doc["quality"]["warnings"]
     rows = [(k, v) for k, v in doc["callgraph"].items() if k.startswith("68060.library")]
     assert rows and any(c["name"] == "chain_leaf" for c in rows[0][1]["callers"]), rows
+    fn = subprocess.run([sys.executable, R, f, "--nm", NM, "--exe", "build/geigerchain",
+                         "--map", "build/geigerchain.map", "--objdir", ".", "--allow-stale",
+                         "--allow-unresolved", "--function", rows[0][0], "--json", "-"],
+                        capture_output=True, text=True).stdout
+    trapped = json.loads(fn)["function"]["trapped_at"]
+    assert trapped and trapped[0]["function"] == "chain_leaf" and trapped[0]["insn"], trapped
 # Without a frame (the profile as recorded) there is no such caller.
 assert gr.trap_frame([0, 0, 0, 0]) is None
 assert gr.trap_frame([0, 0, 0x20000000, 0x10000000]) is None     # supervisor SR: not user code
+# A format-2 frame (12 bytes: SR, PC, format word, address) whose address
+# ends in a word with a 0 nibble must not be read as a format-0 frame.
+f2 = struct.unpack(">4L", struct.pack(">LHLHL", 0, 0x0004, 0x08001234, 0x202C, 0x08001230))
+assert gr.trap_frame(list(f2)) == 0x08001234, hex(gr.trap_frame(list(f2)) or 0)
 PY
 
 # The same checks must reject what is wrong.

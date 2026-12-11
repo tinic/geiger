@@ -1563,7 +1563,12 @@ def trap_frame(words):
     b = struct.pack(">4L", *words[:4])
     for size, formats in ((8, (0,)), (12, (2, 3)), (16, (4,))):
         sr, pc, fv = struct.unpack_from(">HLH", b, 16 - size)
-        if (fv >> 12) in formats and not sr & 0x2000 and not pc & 1 and pc:
+        # A user-mode SR has nothing in its high byte: no S, no trace, IPL 0.
+        # That is what tells the frames apart: read at the wrong size, the
+        # "SR" is half of a PC ($0800 for code at $0800xxxx).  Measured on
+        # POV-Ray on an A3000: without it, format-2 frames read as format 0
+        # and 95% of the FPU emulation was charged to nothing.
+        if (fv >> 12) in formats and not sr & 0xFF00 and not pc & 1 and pc:
             return pc
     return None
 
@@ -3946,6 +3951,57 @@ def emu68_blocks(ins, grain=0):
     return sorted((b for b in out if b["samples"]), key=lambda b: -b["samples"])
 
 
+def report_traps(prof, res, samples, args):
+    """For a CPU support library: the program instructions that trapped into
+    it, from the exception frames, with their disassembly.  A format-2 frame
+    (68060) stacks the address of the NEXT instruction, so the trapping one
+    is the instruction before it."""
+    base = getattr(prof, "phase_start", 0)
+    at = defaultdict(int)
+    for k, (pc, sr, _f, _t, _ti) in enumerate(samples):
+        chain = sample_chain(prof, res, base + k) if sr & 0x2000 else []
+        if chain and res.resolve(pc)[1] in TRAP_MODULES:
+            at[chain[0] - 2] += 1
+    total = sum(at.values())
+    if not total:
+        return []
+    # The program's instructions around each, from its code view.
+    by_fn = defaultdict(list)
+    for upc in at:
+        by_fn[res.resolve(upc)[0]].append(upc)
+    listing = {}
+    addrs, rows = getattr(res, "sorted_syms", {}).get(".text", ([], []))
+    for name in by_fn:
+        i = next((j for j, r in enumerate(rows) if r[1] == name), None)
+        if i is None or not args.exe:
+            continue
+        end = addrs[i + 1] if i + 1 < len(addrs) else addrs[i] + 0x10000
+        per = {(name, addrs[i], end): {addrs[i]: 1}}
+        entry = image_code(per, args.exe, args.nm, args.mapfile, args.objdir,
+                           1, 4000, False, name).get(name)
+        if entry:
+            listing[name] = [(int(o, 16), t, w) for o, t, _n, w in entry["ins"]]
+    shown = display_names(list(by_fn), args.nm)
+    out = []
+    print("  trapped at (from the exception frames: the program instructions "
+          "this emulated)")
+    for upc, n in sorted(at.items(), key=lambda kv: -kv[1])[:10]:
+        raw = res.resolve(upc)[0]
+        name = shown.get(raw, raw)
+        hunk, off = res.link_time(upc)
+        text, line = "", ""
+        ins = listing.get(raw, [])
+        offs = [o for o, _t, _w in ins]
+        if off is not None and off in offs:
+            i = offs.index(off)
+            off, text, line = ins[i - 1] if i > 0 else ins[i]
+        out.append({"function": name, "offset": "%x" % (off or 0), "insn": text,
+                    "line": line, "samples": n})
+        print("    %-26s %6s  %-22s %6d %5.1f%%  %s"
+              % (name[:26], "%x" % (off or 0), text[:22], n, 100.0 * n / total, line))
+    return out
+
+
 def report_function(prof, res, samples, model, want, args):
     """--function NAME: one function in depth, as text and as data."""
     row, cands = find_function(model, want)
@@ -3983,6 +4039,9 @@ def report_function(prof, res, samples, model, want, args):
     else:
         print("  (no call stacks in this profile: re-run Geiger with CALLSCAN=32")
         print("   or CALLS=8 for callers, callees and total time)")
+
+    if row["module"] in TRAP_MODULES and prof.stacks:
+        out["trapped_at"] = report_traps(prof, res, samples, args)
 
     code = function_code(prof, res, samples, args.exe, args.nm, args.mapfile,
                          args.objdir, source=True, only=raw)
