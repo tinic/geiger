@@ -182,7 +182,7 @@ class Geiger:
             bad.append("%d samples stored of %d taken" % (self.stored, self.hits))
         if not 1 <= self.level <= 7:
             bad.append("interrupt level %d" % self.level)
-        if self.channel > 4:
+        if self.channel > 3 and self.channel != 0xFFFFFFFF:   # ~0: a CIA (v2/v3)
             bad.append("channel %d" % self.channel)
         if not 3300000 <= self.colorclock <= 3700000:
             bad.append("colour clock %d Hz" % self.colorclock)
@@ -310,72 +310,109 @@ class Geiger:
 
 # ---------------------------------------------------------- the hunk file --
 
-def hunk_sizes(path):
-    """Link-time byte size of each loadable hunk, in file order."""
+HUNK_NAME, HUNK_CODE, HUNK_DATA, HUNK_BSS = 0x3E8, 0x3E9, 0x3EA, 0x3EB
+HUNK_RELOC32, HUNK_RELOC16, HUNK_RELOC8 = 0x3EC, 0x3ED, 0x3EE
+HUNK_SYMBOL, HUNK_DEBUG, HUNK_END, HUNK_HEADER = 0x3F0, 0x3F1, 0x3F2, 0x3F3
+HUNK_DREL32, HUNK_RELOC32SHORT, HUNK_RELRELOC32 = 0x3F7, 0x3FC, 0x3FD
+
+_HUNK_CACHE = {}
+
+
+def read_hunks(path):
+    """THE hunk reader: (sizes, hunks) for one load file, checked whole.
+
+    sizes  link-time byte size of each hunk from the header, what LoadSeg()
+           allocates and what the profile's segment table must match
+    hunks  [{kind, size, data, relocs, syms}] in load order: kind "code",
+           "data" or "bss"; data the hunk's bytes; relocs {offset: hunk the
+           longword there points into}; syms [(offset, name)]
+
+    One walker for everything that reads a hunk file.  There were three, and
+    they drifted: the one the call-stack check used stopped at the first
+    RELOC32SHORT, so every code hunk after it was silently missing.  A file
+    cut short, or holding fewer hunks than its header lists, is refused here,
+    so nothing downstream sees half a program."""
+    key = os.path.abspath(path)
+    try:
+        stamp = os.stat(key).st_mtime_ns
+    except OSError as error:
+        die("%s: %s" % (path, error.strerror))
+    if key in _HUNK_CACHE and _HUNK_CACHE[key][0] == stamp:
+        return _HUNK_CACHE[key][1]
+
     with open(path, "rb") as fh:
         blob = fh.read()
-
-    if struct.unpack_from(">L", blob, 0)[0] != 0x3F3:
+    if len(blob) < 4 or struct.unpack_from(">L", blob, 0)[0] != HUNK_HEADER:
         die("%s: not a HUNK executable" % path)
 
-    off = 4
-    while True:                                 # resident library name list
-        n = struct.unpack_from(">L", blob, off)[0]
-        off += 4
-        if n == 0:
-            break
-        off += n * 4
+    hunks, cur = [], None
 
-    _table, first, last = struct.unpack_from(">3L", blob, off)
-    off += 12
-    if last < first or last - first >= 4096:
-        die("%s: corrupt hunk header (hunks %d to %d)" % (path, first, last))
-
-    sizes = []
-    for _ in range(last - first + 1):
-        raw = struct.unpack_from(">L", blob, off)[0]
-        off += 4
-        if (raw & 0xC0000000) == 0xC0000000:    # HUNKF_MEMFLAGS: extra long
-            off += 4
-        sizes.append((raw & 0x3FFFFFFF) * 4)
-    check_hunks(path, blob, off, len(sizes))
-    return sizes
-
-
-def check_hunks(path, blob, off, count):
-    """Walk every hunk after the header and refuse a file that is cut short
-    or does not hold the hunks its header promises: a damaged executable
-    must not pass the relocation check on its header alone."""
     def need(n):
         if off + n > len(blob):
             die("%s: truncated in hunk %d of %d; copy the executable again"
-                % (path, idx + 1, count))
+                % (path, len(hunks) + 1, count))
 
-    idx = 0
+    def u32(at):
+        return struct.unpack_from(">L", blob, at)[0]
+
     try:
-        while off < len(blob) and idx < count:
-            need(4)
-            kind = struct.unpack_from(">L", blob, off)[0] & 0x3FFFFFFF
+        off = 4
+        count = 0
+        while True:                             # resident library name list
+            n = u32(off)
             off += 4
-            if kind in (0x3E9, 0x3EA, 0x3F1):          # CODE, DATA, DEBUG
+            if n == 0:
+                break
+            off += n * 4
+        _table, first, last = struct.unpack_from(">3L", blob, off)
+        off += 12
+        if last < first or last - first >= 4096:
+            die("%s: corrupt hunk header (hunks %d to %d)" % (path, first, last))
+        count = last - first + 1
+        sizes = []
+        for _ in range(count):
+            raw = u32(off)
+            off += 8 if (raw & 0xC0000000) == 0xC0000000 else 4   # MEMF ext
+            sizes.append((raw & 0x3FFFFFFF) * 4)
+
+        kinds = {HUNK_CODE: "code", HUNK_DATA: "data", HUNK_BSS: "bss"}
+        while off < len(blob) and len(hunks) < count:
+            need(4)
+            kind = u32(off) & 0x3FFFFFFF
+            off += 4
+            if kind in kinds:
                 need(4)
-                n = struct.unpack_from(">L", blob, off)[0] * 4
+                n = u32(off) * 4
+                off += 4
+                cur = {"kind": kinds[kind], "size": n, "data": b"",
+                       "relocs": {}, "syms": []}
+                if kind != HUNK_BSS:
+                    need(n)
+                    cur["data"] = blob[off:off + n]
+                    off += n
+            elif kind in (HUNK_NAME, HUNK_DEBUG):
+                need(4)
+                n = u32(off) * 4
                 off += 4
                 need(n)
                 off += n
-            elif kind == 0x3EB:                        # BSS
-                need(4)
-                off += 4
-            elif kind in (0x3EC, 0x3ED, 0x3EE):        # RELOC32/16/8
+            elif kind in (HUNK_RELOC32, HUNK_RELOC16, HUNK_RELOC8):
                 while True:
                     need(4)
-                    cnt = struct.unpack_from(">L", blob, off)[0]
+                    cnt = u32(off)
                     off += 4
                     if cnt == 0:
                         break
                     need(4 + cnt * 4)
+                    target = u32(off)
+                    if cur is not None and kind == HUNK_RELOC32:
+                        for k in range(cnt):
+                            cur["relocs"][u32(off + 4 + 4 * k)] = target
                     off += 4 + cnt * 4
-            elif kind in (0x3F7, 0x3FC, 0x3FD):        # RELOC32SHORT, DREL32
+            elif kind in (HUNK_DREL32, HUNK_RELOC32SHORT, HUNK_RELRELOC32):
+                # $3F7 is DREL32 in an object file, but a load file means
+                # RELOC32SHORT by it (vlink -Rshort writes it, and OS 2.0+
+                # LoadSeg() reads it so).
                 start = off
                 while True:
                     need(2)
@@ -384,115 +421,57 @@ def check_hunks(path, blob, off, count):
                     if cnt == 0:
                         break
                     need(2 + cnt * 2)
+                    target = struct.unpack_from(">H", blob, off)[0]
+                    if cur is not None and kind != HUNK_RELRELOC32:
+                        for k in range(cnt):
+                            at = struct.unpack_from(">H", blob, off + 2 + 2 * k)[0]
+                            cur["relocs"][at] = target
                     off += 2 + cnt * 2
                 if (off - start) & 2:
-                    off += 2                            # longword alignment
-            elif kind == 0x3F0:                        # SYMBOL
+                    off += 2                    # longword alignment
+            elif kind == HUNK_SYMBOL:
                 while True:
                     need(4)
-                    ln = struct.unpack_from(">L", blob, off)[0] & 0xFFFFFF
+                    ln = u32(off) & 0xFFFFFF
                     off += 4
                     if ln == 0:
                         break
                     need(ln * 4 + 4)
+                    name = blob[off:off + ln * 4].split(b"\0")[0].decode("latin-1")
+                    if cur is not None and name:
+                        cur["syms"].append((u32(off + ln * 4), name))
                     off += ln * 4 + 4
-            elif kind == 0x3F2:                        # END
-                idx += 1
+            elif kind == HUNK_END:
+                if cur is None:
+                    die("%s: an empty hunk %d" % (path, len(hunks) + 1))
+                hunks.append(cur)
+                cur = None
             else:
                 die("%s: hunk %d of %d has an unknown type $%x; corrupt, or "
-                    "not an executable this reads" % (path, idx + 1, count, kind))
+                    "not an executable this reads" % (path, len(hunks) + 1, count, kind))
     except struct.error:
-        die("%s: truncated in hunk %d of %d" % (path, idx + 1, count))
-    if idx < count:
+        die("%s: truncated in hunk %d" % (path, len(hunks) + 1))
+    if len(hunks) < count:
         die("%s: holds %d of the %d hunks its header lists; truncated or corrupt"
-            % (path, idx, count))
+            % (path, len(hunks), count))
+    _HUNK_CACHE[key] = (stamp, (sizes, hunks))
+    return sizes, hunks
+
+
+def hunk_sizes(path):
+    """Link-time byte size of each loadable hunk, from the header."""
+    return read_hunks(path)[0]
 
 
 def parse_hunks(path):
-    """[{kind, size, data, relocs, syms}] per hunk, in load order.
+    """[{kind, size, data, relocs, syms}] per hunk, in load order."""
+    return read_hunks(path)[1]
 
-    kind is "code", "data" or "bss"; data the hunk's bytes; relocs
-    {offset in this hunk: hunk the longword there points into}; syms
-    [(offset, name)] from HUNK_SYMBOL.  hunk_sizes() has already proved the
-    file whole, so this only reads it."""
-    with open(path, "rb") as fh:
-        blob = fh.read()
-    off = 4
-    while True:
-        n = struct.unpack_from(">L", blob, off)[0]
-        off += 4
-        if n == 0:
-            break
-        off += n * 4
-    _t, first, last = struct.unpack_from(">3L", blob, off)
-    off += 12
-    for _ in range(last - first + 1):
-        raw = struct.unpack_from(">L", blob, off)[0]
-        off += 8 if (raw & 0xC0000000) == 0xC0000000 else 4
-    hunks, cur = [], None
-    kinds = {0x3E9: "code", 0x3EA: "data", 0x3EB: "bss"}
-    while off + 4 <= len(blob) and len(hunks) <= last - first:
-        kind = struct.unpack_from(">L", blob, off)[0] & 0x3FFFFFFF
-        off += 4
-        if kind in kinds:
-            n = struct.unpack_from(">L", blob, off)[0] * 4
-            off += 4
-            cur = {"kind": kinds[kind], "size": n, "data": b"", "relocs": {},
-                   "syms": []}
-            if kind != 0x3EB:
-                cur["data"] = blob[off:off + n]
-                off += n
-        elif kind in (0x3EC, 0x3ED, 0x3EE):
-            while True:
-                cnt = struct.unpack_from(">L", blob, off)[0]
-                off += 4
-                if cnt == 0:
-                    break
-                target = struct.unpack_from(">L", blob, off)[0]
-                for k in range(cnt):
-                    at = struct.unpack_from(">L", blob, off + 4 + 4 * k)[0]
-                    if cur is not None and kind == 0x3EC:
-                        cur["relocs"][at] = target
-                off += 4 + cnt * 4
-        elif kind in (0x3F7, 0x3FC, 0x3FD):
-            start = off
-            while True:
-                cnt = struct.unpack_from(">H", blob, off)[0]
-                off += 2
-                if cnt == 0:
-                    break
-                target = struct.unpack_from(">H", blob, off)[0]
-                for k in range(cnt):
-                    at = struct.unpack_from(">H", blob, off + 2 + 2 * k)[0]
-                    # $3F7 is DREL32 in an object file, but a load file
-                    # means RELOC32SHORT by it (vlink -Rshort writes it), and
-                    # OS 2.0+ LoadSeg() reads it so.
-                    if cur is not None and kind in (0x3FC, 0x3F7):
-                        cur["relocs"][at] = target
-                off += 2 + cnt * 2
-            if (off - start) & 2:
-                off += 2
-        elif kind == 0x3F0:
-            while True:
-                ln = struct.unpack_from(">L", blob, off)[0] & 0xFFFFFF
-                off += 4
-                if ln == 0:
-                    break
-                name = blob[off:off + ln * 4].split(b"\0")[0].decode("latin-1")
-                value = struct.unpack_from(">L", blob, off + ln * 4)[0]
-                if cur is not None and name:
-                    cur["syms"].append((value, name))
-                off += ln * 4 + 4
-        elif kind == 0x3F1:
-            n = struct.unpack_from(">L", blob, off)[0] * 4
-            off += 4 + n
-        elif kind == 0x3F2:
-            if cur is not None:
-                hunks.append(cur)
-            cur = None
-        else:
-            break
-    return hunks
+
+def hunk_code(path):
+    """{hunk index: bytes} for every code hunk, in load order."""
+    return {i: h["data"] for i, h in enumerate(parse_hunks(path))
+            if h["kind"] == "code"}
 
 
 def section_names(hunks):
@@ -549,77 +528,6 @@ def call_targets(code, relocs, hunk):
     return sorted(out)
 
 
-def hunk_code(path):
-    """{hunk index: bytes} for every HUNK_CODE, in load order.
-
-    hunk_sizes() reads the table and stops; this walks the hunks themselves,
-    because deciding whether an address is a return address means looking at
-    the instruction in front of it.
-    """
-    HUNK_CODE, HUNK_DATA, HUNK_BSS = 0x3E9, 0x3EA, 0x3EB
-    HUNK_RELOC32, HUNK_SYMBOL, HUNK_DEBUG = 0x3EC, 0x3F0, 0x3F1
-    HUNK_END, HUNK_HEADER = 0x3F2, 0x3F3
-
-    with open(path, "rb") as fh:
-        blob = fh.read()
-
-    if struct.unpack_from(">L", blob, 0)[0] != HUNK_HEADER:
-        return {}
-
-    off = 4
-    while True:
-        n = struct.unpack_from(">L", blob, off)[0]
-        off += 4
-        if n == 0:
-            break
-        off += n * 4
-
-    _table, first, last = struct.unpack_from(">3L", blob, off)
-    off += 12
-    for _ in range(last - first + 1):
-        raw = struct.unpack_from(">L", blob, off)[0]
-        off += 4
-        if (raw & 0xC0000000) == 0xC0000000:
-            off += 4
-
-    out = {}
-    idx = 0
-    while off + 4 <= len(blob):
-        kind = struct.unpack_from(">L", blob, off)[0] & 0x3FFFFFFF
-        off += 4
-        if kind in (HUNK_CODE, HUNK_DATA):
-            n = struct.unpack_from(">L", blob, off)[0] * 4
-            off += 4
-            if kind == HUNK_CODE:
-                out[idx] = blob[off:off + n]
-            off += n
-        elif kind == HUNK_BSS:
-            off += 4
-        elif kind == HUNK_RELOC32:
-            while True:
-                cnt = struct.unpack_from(">L", blob, off)[0]
-                off += 4
-                if cnt == 0:
-                    break
-                off += 4 + cnt * 4
-        elif kind in (HUNK_SYMBOL, HUNK_DEBUG):
-            if kind == HUNK_SYMBOL:
-                while True:
-                    ln = struct.unpack_from(">L", blob, off)[0]
-                    off += 4
-                    if ln == 0:
-                        break
-                    off += ln * 4 + 4
-            else:
-                n = struct.unpack_from(">L", blob, off)[0] * 4
-                off += 4 + n
-        elif kind == HUNK_END:
-            idx += 1
-        else:
-            break                               # not a shape we know; stop
-    return out
-
-
 def call_target(code, off, ret_off):
     """Where a call at `off` goes, if a call there returns to `ret_off`.
 
@@ -656,6 +564,22 @@ def call_target(code, off, ret_off):
         if d > 127:
             d -= 256
         return (True, off + 2 + d)
+
+    if w == 0x61FF and ret_off == off + 6:              # bsr.l (68020+)
+        if off + 6 > len(code):
+            return (False, None)
+        return (True, off + 2 + struct.unpack_from(">l", code, off + 2)[0])
+
+    if w == 0x4EB8 and ret_off == off + 4:              # jsr abs.w
+        return (True, None)                             # an absolute low address
+
+    # jsr d8(An,Xn) / d8(PC,Xn), brief extension word: the target is in a
+    # register.  (The 68020's full extension formats are longer and rare in
+    # compiled calls.)
+    if (0x4EB0 <= w <= 0x4EB7 or w == 0x4EBB) and ret_off == off + 4:
+        if off + 4 > len(code) or struct.unpack_from(">H", code, off + 2)[0] & 0x0100:
+            return (False, None)
+        return (True, None)
 
     if 0x4EA8 <= w <= 0x4EAF and ret_off == off + 4:    # jsr d16(An)
         return (True, None)
@@ -1111,6 +1035,11 @@ class Resolver:
             path = self.libsyms[libidx].exe
 
         code = None
+        if libidx is None and getattr(self, "hunks", None):
+            h = self.hunks[hunk] if hunk < len(self.hunks) else None
+            code = h["data"] if h and h["kind"] == "code" else None
+            self._code_cache[key] = code
+            return code
         if path:
             if not hasattr(self, "_code_files"):
                 self._code_files = {}
@@ -2353,7 +2282,7 @@ function drawDetail(cnt,tot){const el=$('detail');
  if(S.sel<0){el.innerHTML='<div class="none">Click a function in the graph or the table to see who calls it, what it calls, its self and total time and, for the program\'s own code, where in it the time goes.</div>';return}
  const STK=stacksOf();let self=0,total=0;const callers=new Map(),callees=new Map();
  for(let s=0;s<cnt.length;s++){const n=cnt[s];if(!n)continue;const st=STK[s];const i=st.indexOf(S.sel);if(i<0)continue;total+=n;
-  if(i===st.length-1)self+=n;else callees.set(st[i+1],(callees.get(st[i+1])||0)+n);
+  if(st[st.length-1]===S.sel)self+=n;if(i<st.length-1)callees.set(st[i+1],(callees.get(st[i+1])||0)+n);
   if(i>0)callers.set(st[i-1],(callers.get(st[i-1])||0)+n)}
  const t=tot||1,fr=F[S.sel];
  const list=(m,title)=>{const r=[...m.entries()].sort((a,b)=>b[1]-a[1]).slice(0,10);
@@ -3529,7 +3458,9 @@ def report(args):
     samples = prof.phase(args.phase)
     all_times = prof.unwrap()
     if args.phase:
-        i = prof.samples.index(samples[0]) if samples else 0
+        # The phase's own start, not the first sample equal to its first:
+        # an identical sample earlier in the run sliced the wrong times.
+        i = prof.phase_start
         times = all_times[i:i + len(samples)]
     else:
         times = all_times

@@ -131,7 +131,8 @@ cases = {"empty": b"", "header only": src[:128], "cut at 200": src[:200],
          "one byte short": src[:-1], "one byte long": src + b"\0",
          "version 99": hdr(1, 99), "rate 0": hdr(3, 0), "rate huge": hdr(3, 0xffffffff),
          "colour clock 0": hdr(19, 0), "more stored than taken": hdr(5, 0xffffffff),
-         "random": os.urandom(4096), "text": b"not a profile\n" * 50}
+         "random": os.urandom(4096), "text": b"not a profile\n" * 50,
+         "channel 4": hdr(21, 4)}
 with tempfile.TemporaryDirectory() as d:
     for name, data in cases.items():
         f = os.path.join(d, "x.prof")
@@ -214,6 +215,62 @@ assert callers == {"sub_410", "sub_430"}, callers
 # The code view of a non-GCC layout, disassembled from the hunk's own bytes.
 ins = d["function"]["instructions"]
 assert ins and all(0x3d4 <= int(i["offset"], 16) < 0x410 for i in ins), ins[:3]
+PY
+
+check "return addresses after BSR.L and indexed JSR; one hunk reader for every layout" python3 - "$R" <<'PY'
+import importlib.machinery, importlib.util, os, struct, sys, tempfile
+loader = importlib.machinery.SourceFileLoader("gr", sys.argv[1])
+spec = importlib.util.spec_from_loader("gr", loader); gr = importlib.util.module_from_spec(spec); loader.exec_module(gr)
+code = struct.pack(">Hl", 0x61FF, 0x100) + struct.pack(">HH", 0x4EB0, 0x0000) + struct.pack(">HH", 0x4EBB, 0x0800)
+assert gr.call_target(code, 0, 6) == (True, 0x102)          # bsr.l, 68020+
+assert gr.call_target(code, 6, 10) == (True, None)          # jsr 0(a0,d0.w)
+assert gr.call_target(code, 10, 14) == (True, None)         # jsr 0(pc,d0.l)
+assert gr.call_target(code, 0, 4) == (False, None)
+# HUNK_NAME, a RELOC32SHORT hunk, then a second code hunk: the reader the
+# stack check used stopped at the short relocations and lost code1.
+c0 = struct.pack(">HL", 0x4EB9, 0) + b"\x4e\x75"          # jsr abs.l 0; rts
+c1 = b"\x4e\x71\x4e\x75"
+blob = struct.pack(">LLLLLLL", 0x3F3, 0, 2, 0, 1, len(c0) // 4, len(c1) // 4)
+blob += struct.pack(">LL", 0x3E8, 1) + b"main"
+blob += struct.pack(">LL", 0x3E9, len(c0) // 4) + c0
+blob += struct.pack(">L", 0x3FC) + struct.pack(">HHHH", 1, 0, 2, 0) + struct.pack(">L", 0x3F2)
+blob += struct.pack(">LL", 0x3E9, len(c1) // 4) + c1 + struct.pack(">L", 0x3F2)
+with tempfile.NamedTemporaryFile(delete=False) as fh:
+    fh.write(blob)
+try:
+    assert gr.hunk_sizes(fh.name) == [8, 4]
+    assert sorted(gr.hunk_code(fh.name)) == [0, 1], gr.hunk_code(fh.name)
+    assert gr.parse_hunks(fh.name)[0]["relocs"] == {2: 0}
+finally:
+    os.unlink(fh.name)
+PY
+
+check "a CIA profile (channel ~0) is read; --phase slices its own times" python3 - "$R" <<'PY'
+import importlib.machinery, importlib.util, json, os, struct, subprocess, sys, tempfile
+R = sys.argv[1]
+loader = importlib.machinery.SourceFileLoader("gr", R)
+spec = importlib.util.spec_from_loader("gr", loader); gr = importlib.util.module_from_spec(spec); loader.exec_module(gr)
+src = bytearray(open("chain.prof", "rb").read())
+H = struct.unpack_from(">28L", src, 0)
+struct.pack_into(">L", src, 21 * 4, 0xFFFFFFFF)                 # CIA, as v2/v3 wrote
+# The "run" mark moves to sample 800, and sample 800 becomes a copy of sample 5.
+sizes = [(10, 8), (11, 40), (12, 8)]
+marks = 128 + sum(H[i] * n for i, n in sizes)
+assert src[marks + 4:marks + 7] == b"run", src[marks:marks + 12]
+struct.pack_into(">L", src, marks, 800)
+samples = marks + H[13] * 32 + H[15] * 44 + H[16] * 32 + H[17] * 12
+src[samples + 800 * 16:samples + 801 * 16] = src[samples + 5 * 16:samples + 6 * 16]
+with tempfile.TemporaryDirectory() as d:
+    f = os.path.join(d, "x.prof")
+    open(f, "wb").write(src)
+    p = subprocess.run([sys.executable, R, f, "--allow-stale", "--allow-unresolved",
+                        "--phase", "run", "--json", "-"], capture_output=True, text=True)
+    doc = json.loads(p.stdout)
+    assert doc["status"] == "ok", (doc["status"], p.stderr[-300:])
+    g = gr.Geiger(f)
+    t = g.unwrap()
+    want = g.us(t[-1] - t[800]) / 1e6
+    assert abs(doc["run"]["duration_s"] - want) < 0.002, (doc["run"]["duration_s"], want)
 PY
 
 # The same checks must reject what is wrong.
