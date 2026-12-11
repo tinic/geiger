@@ -284,6 +284,20 @@ _prof_audio_stub:
 | 68000 profile, where the assembler rejects the mnemonic outright.  It is
 | never CALLED there: prof.c tests AttnFlags for AFF_68010 first.
 | ---------------------------------------------------------------------------
+| Emu68's JIT control register, MOVEC $0EB.  Only ever reached on Emu68
+| (prof_emu68() checks): any real 68k traps on this control register.
+| Called through Supervisor(), so both end in RTE.
+        .globl  _prof_jitctrl_get
+_prof_jitctrl_get:
+        .short  0x4e7a,0x00eb           | movec jitctrl,d0
+        rte
+
+        .globl  _prof_jitctrl_set
+_prof_jitctrl_set:
+        move.l  _prof_jitctrl_val,d0
+        .short  0x4e7b,0x00eb           | movec d0,jitctrl
+        rte
+
         .globl  _prof_read_vbr
 _prof_read_vbr:
         .short  0x4e7a,0x0801           | movec vbr,d0

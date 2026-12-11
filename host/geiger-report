@@ -151,11 +151,15 @@ class Geiger:
 
         # Version 4: call stacks, and a longer header.
         self.stack_depth = self.stack_mode = 0
+        # Emu68: the JIT block depth GRAIN= set (0: Emu68's own), and whether
+        # the run was on Emu68 at all.  Written by Geigers from 2026-12-11;
+        # older profiles say 0 and 0.
+        self.grain = self.emu68 = 0
         hdr_size = HDR.size
         if self.version >= 4:
             if len(blob) < HDR.size + HDR4.size:
                 die("%s: too short for a version-4 header" % path)
-            self.stack_depth, self.stack_mode, _r0, _r1 = \
+            self.stack_depth, self.stack_mode, self.grain, self.emu68 = \
                 HDR4.unpack_from(blob, HDR.size)
             hdr_size += HDR4.size
 
@@ -2877,9 +2881,11 @@ function drawDetail(cnt,tot){
       `<span class="hint" id="hotpos" style="font-variant-numeric:tabular-nums">1/${rendered.hotCount}</span>`+
       `<button class="btn xs" id="hnext" title="Next hotspot (n)">↓</button></span>`:'';
     const truncNote=c.trunc?`<span class="hint">(around hottest)</span>`:'';
+    const e68=D.emu68?`<div class="hint" style="padding:4px 10px">Emu68: a sample marks the start of the JIT block that ran`+
+      (D.emu68.grain?` (blocks of at most ${D.emu68.grain} instructions)`:`, not the instruction that cost the time; profile with GRAIN=8 to see inside blocks`)+`.</div>`:'';
     codeSection=`<div class="code-bar"><div class="bar-group">${seg}${hotNav}${truncNote}</div>`+
       `<div class="bar-group"><button class="btn xs" id="maxcode" title="Expand/restore code pane">${S.codeMax?'↙ Restore':'⤢ Expand'}</button></div></div>`+
-      `<div class="code-wrap"><table class="code-tbl">${rendered.html}</table></div>`;
+      e68+`<div class="code-wrap"><table class="code-tbl">${rendered.html}</table></div>`;
   }else if(!S.mod){
     codeSection=`<div class="empty-state">No disassembly attached for <code>${esc(fr[0])}</code>.</div>`;
   }
@@ -3343,6 +3349,7 @@ def write_html(path, prof, res, samples, times, title, subtitle,
     code = {shown.get(k, k): v for k, v in code.items()}
     data = {"frames": frames, "stacks": stacks, "samp": samp, "time": tms,
             "code": code, "stacked": bool(prof.stacks),
+            "emu68": {"grain": prof.grain} if getattr(prof, "emu68", 0) else None,
             "kinds": [[k, n] for k, n, _l, _d in GRAPH_KINDS],
             "rate": prof.rate, "step": step, "msPer": round(ms_per * step, 4),
             "note": note, "marks": marks, "quality": quality}
@@ -3842,6 +3849,35 @@ def find_function(model, want):
     return None, subs
 
 
+_ENDS_BLOCK = re.compile(r"^(b(ra|sr|hi|ls|cc|cs|ne|eq|vc|vs|pl|mi|ge|lt|gt|le)|db|j(mp|sr)|rt[sedr]|trap|illegal|stop)")
+
+
+def emu68_blocks(ins, grain=0):
+    """On Emu68 a sample marks the entry of the translated block that ran,
+    not the instruction that cost the time.  Group a function's instructions
+    into those blocks: from each sampled entry to the next sampled entry or
+    the first change of control flow, and no longer than the block depth.
+    [{start, end, insns, samples, lines}], hottest first."""
+    limit = grain or 256
+    out, cur = [], None
+    for off, text, n, line in ins:
+        if n or cur is None or cur["insns"] >= limit:
+            if cur:
+                out.append(cur)
+            cur = {"start": off, "end": off, "insns": 0, "samples": 0, "lines": []}
+        cur["end"] = off
+        cur["insns"] += 1
+        cur["samples"] += n
+        if line and line not in cur["lines"]:
+            cur["lines"].append(line)
+        if _ENDS_BLOCK.match(text.split()[0] if text else ""):
+            out.append(cur)
+            cur = None
+    if cur:
+        out.append(cur)
+    return sorted((b for b in out if b["samples"]), key=lambda b: -b["samples"])
+
+
 def report_function(prof, res, samples, model, want, args):
     """--function NAME: one function in depth, as text and as data."""
     row, cands = find_function(model, want)
@@ -3911,6 +3947,18 @@ def report_function(prof, res, samples, model, want, args):
         for w, n in hot:
             print("    %-18s %6d %5.1f%%  %s" % (w[-18:], n, 100.0 * n / max(1, row["self"]),
                                                  text.get(w, "")[:52]))
+    if getattr(prof, "emu68", 0):
+        blocks = emu68_blocks(ins, prof.grain)
+        out["blocks"] = blocks[:15]
+        print("  hottest blocks (Emu68: a sample marks the block that ran, not an "
+              "instruction in it;")
+        print("  %s)" % ("blocks were at most %d instructions" % prof.grain if prof.grain
+                         else "run Geiger with GRAIN=8 to see inside them"))
+        for b in blocks[:8]:
+            print("    %6s-%-6s %3d insns %6d %5.1f%%  %s"
+                  % (b["start"], b["end"], b["insns"], b["samples"],
+                     100.0 * b["samples"] / max(1, row["self"]),
+                     ", ".join(b["lines"][:3])))
     top_ins = sorted([i for i in ins if i[2]], key=lambda i: -i[2])[:10]
     out["instructions"] = [{"offset": o, "insn": t, "samples": n, "line": w}
                            for o, t, n, w in top_ins]

@@ -54,6 +54,7 @@ profiles everything. Without SECONDS=, Ctrl-C stops.
 @{b}CHANNEL=n@{ub}        audio channel to sample with, 0 to 3
 @{b}FOLDED=file@{ub}      folded stacks, for flame-graph tools
 @{b}TOP=n@{ub}            lines in the tables; 20 by default
+@{b}GRAIN=n@{ub}          Emu68: at most n instructions per JIT block
 @{b}QUIET@{ub}            print nothing
 @{b}SERIAL@{ub}           copy the output to the serial port too
 @endnode

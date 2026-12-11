@@ -37,11 +37,11 @@
 #define TEMPLATE \
     "RATE/K/N,SAMPLES/K/N,CHANNEL/K/N,STACK/K/N,OUT/K,FOLDED/K,TOP/K/N," \
     "WATCH/K,WATCHMAX/K/N,ATTACH/K,SYSTEM/S,SECONDS/K/N,CALLS/K/N," \
-    "CALLSCAN/K/N,QUIET/S,SERIAL/S,COMMAND/F"
+    "CALLSCAN/K/N,GRAIN/K/N,QUIET/S,SERIAL/S,COMMAND/F"
 
 enum { OPT_RATE, OPT_SAMPLES, OPT_CHANNEL, OPT_STACK, OPT_OUT, OPT_FOLDED,
        OPT_TOP, OPT_WATCH, OPT_WATCHMAX, OPT_ATTACH, OPT_SYSTEM, OPT_SECONDS,
-       OPT_CALLS, OPT_CALLSCAN, OPT_QUIET, OPT_SERIAL, OPT_COMMAND, OPT_COUNT };
+       OPT_CALLS, OPT_CALLSCAN, OPT_GRAIN, OPT_QUIET, OPT_SERIAL, OPT_COMMAND, OPT_COUNT };
 
 /*
  * WATCH=<library>/<hex offset>/<hex length>
@@ -1383,6 +1383,26 @@ int              i;
         return(RETURN_FAIL);
     }
 
+    /* Emu68: shorter JIT blocks for the run, so samples land near the cost
+       rather than on a block's first instruction.  Elsewhere it says so. */
+    if (opt[OPT_GRAIN] != 0L)
+    {
+        LONG g = *(LONG *)opt[OPT_GRAIN];
+
+        if (g < 1L || g > 255L)
+        {
+            say("Geiger: GRAIN must be 1 to 255 instructions");
+        }
+        else if (prof_set_grain((ULONG)g))
+        {
+            say("Geiger: Emu68 JIT blocks of at most %ld instructions for this run", (long)g);
+        }
+        else
+        {
+            say("Geiger: GRAIN= applies only on Emu68 (PiStorm); ignored");
+        }
+    }
+
     if (prof_watch_base() == 0UL && opt[OPT_WATCH] != 0L)
     {
         say("Geiger: the watched library was not open at start; the window"
@@ -1414,6 +1434,7 @@ int              i;
     }
     prof_mark("end");
     prof_stop();
+    prof_restore_grain();
 
     if (seg != (BPTR)0)
     {

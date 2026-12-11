@@ -113,7 +113,8 @@ struct ProfHeader
     ULONG   ph_StackDepth;  /* longwords of call stack per sample, 0 = none  */
     ULONG   ph_StackMode;   /* 0: return addresses from the frame-pointer
                                chain; 1: the top of the stack, copied        */
-    ULONG   ph_Reserved[2];
+    ULONG   ph_Reserved[2]; /* [0]: Emu68 JIT block depth set by GRAIN=, 0 if
+                               not; [1]: 1 when the run was on Emu68 */
 };
 
 /* The profiled program's hunks, in load order, which is the order they appear
@@ -395,6 +396,13 @@ VOID        prof_gap_summary(ULONG *total_cck, ULONG *sampled_cck,
    captures output from.  prof_log_console() sends it to stdout as well, which
    is what somebody sitting at a real machine wants, and prof_log_serial(FALSE)
    stops the serial copy, which costs a millisecond a character at 9600 baud. */
+/* Emu68: is this it; set the JIT's instructions per block (1-255) for the
+   run, flushing what was translated; put it back.  prof_set_grain() returns
+   FALSE, and changes nothing, anywhere but Emu68. */
+BOOL        prof_emu68(VOID);
+BOOL        prof_set_grain(ULONG insns);
+VOID        prof_restore_grain(VOID);
+
 VOID        prof_log(const char *fmt, ...);
 VOID        prof_log_console(BOOL on);
 VOID        prof_log_serial(BOOL on);

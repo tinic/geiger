@@ -200,6 +200,7 @@ host/geiger-report my.prof --exe build/MyProgram --map build/MyProgram.map --obj
 | `FOLDED=`*file* | Write folded stacks directly on the Amiga (module granularity). |
 | `TOP=`*n* | Rows printed in the Amiga summary tables. Default: `20`. |
 | `WATCH=`*lib*/*off*/*len* | Capture caller stack snapshots inside a library offset range (see [doc/internals.md](doc/internals.md)). |
+| `GRAIN=`*n* | Emu68 (PiStorm) only: at most *n* instructions per JIT block during the run (`1`–`255`; Emu68 defaults to `256`), so samples land within *n* instructions of the cost. The program runs somewhat slower meanwhile. |
 | `QUIET` | Suppress console output. |
 | `SERIAL` | Mirror output to the serial port (costs ~1 ms/char at 9600 baud). |
 

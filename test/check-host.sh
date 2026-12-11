@@ -315,6 +315,23 @@ assert ins and all(lo <= int(i[0], 16) < hi for i in ins), ins[:3]
 assert sum(i[2] for i in ins) == 7, ins
 PY
 
+check "Emu68: samples are grouped into the blocks they mark" "$PY" - "$R" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("gr", sys.argv[1])
+spec = importlib.util.spec_from_loader("gr", loader); gr = importlib.util.module_from_spec(spec); loader.exec_module(gr)
+ins = [["10", "movel d0,d1", 5, "a.c:1"], ["12", "addql #1,d0", 0, "a.c:2"],
+       ["14", "bnes 0x10", 0, "a.c:2"],                       # a branch ends the block
+       ["16", "movel d1,d2", 0, "a.c:3"],                     # unsampled: no entry here
+       ["18", "rts", 3, "a.c:4"],
+       ["1a", "nop", 0, ""], ["1c", "nop", 0, ""], ["1e", "nop", 2, "a.c:5"],
+       ["20", "nop", 0, ""], ["22", "nop", 0, ""]]
+b = gr.emu68_blocks(ins)
+assert [(x["start"], x["end"], x["samples"]) for x in b] == [("10", "14", 5), ("18", "18", 3), ("1e", "22", 2)], b
+assert b[0]["lines"] == ["a.c:1", "a.c:2"]
+b2 = gr.emu68_blocks(ins, grain=2)                           # depth 2: the last block stops early
+assert ("1e", "20", 2) in [(x["start"], x["end"], x["samples"]) for x in b2], b2
+PY
+
 # The same checks must reject what is wrong.
 "$PY" -c "
 for l in open('spin.ranges'):

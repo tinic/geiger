@@ -128,6 +128,62 @@ extern VOID  prof_vector(VOID);
 extern VOID  prof_audio_stub(VOID);
 extern VOID  prof_vbl_stub(VOID);
 extern ULONG prof_read_vbr(VOID);
+extern ULONG prof_jitctrl_get(VOID);
+extern ULONG prof_jitctrl_set(VOID);
+
+/* -------------------------------------------------------------- Emu68 --- */
+
+/*
+ * Emu68 takes interrupts only between translated blocks, so a sample lands
+ * on a block's first instruction and the instructions after it go unseen.
+ * A block holds up to JITCTRL's instruction depth (bits 24-31, 256 by
+ * default) and Emu68 reads that for every new translation, so shortening it
+ * for the run and flushing what was translated makes the samples land within
+ * that many instructions of the cost.  The code runs a little differently --
+ * more block switches, less optimisation across instructions -- which is the
+ * price of seeing inside the blocks; GRAIN= asks for it, nothing else does.
+ */
+volatile ULONG prof_jitctrl_val;
+static ULONG   prof_jit_saved;
+static BOOL    prof_jit_changed;
+static ULONG   prof_grain;
+
+/* Only Emu68 has devicetree.resource, and only Emu68 has JITCTRL: on any
+   other 68k the MOVEC is an exception. */
+BOOL prof_emu68(VOID)
+{
+    return((BOOL)(OpenResource((STRPTR)"devicetree.resource") != NULL));
+}
+
+BOOL prof_set_grain(ULONG insns)
+{
+    if (!prof_emu68() || insns == 0UL)
+    {
+        return(FALSE);
+    }
+    if (insns > 255UL)
+    {
+        insns = 255UL;
+    }
+    prof_jit_saved   = Supervisor((ULONG (*)())prof_jitctrl_get);
+    prof_jitctrl_val = (prof_jit_saved & ~(0xffUL << 24)) | (insns << 24);
+    (VOID)Supervisor((ULONG (*)())prof_jitctrl_set);
+    CacheClearU();                      /* translate everything again */
+    prof_jit_changed = TRUE;
+    prof_grain = insns;
+    return(TRUE);
+}
+
+VOID prof_restore_grain(VOID)
+{
+    if (prof_jit_changed)
+    {
+        prof_jitctrl_val = prof_jit_saved;
+        (VOID)Supervisor((ULONG (*)())prof_jitctrl_set);
+        CacheClearU();
+        prof_jit_changed = FALSE;
+    }
+}
 
 
 /* --------------------------------------------------------------- state --- */
@@ -2200,6 +2256,8 @@ BOOL              ok;
     hdr.ph_WatchHi     = prof_watch_hi;
     hdr.ph_StackDepth  = (prof_stk != NULL) ? prof_stksize / prof_max / 4UL : 0UL;
     hdr.ph_StackMode   = prof_stk_scan;
+    hdr.ph_Reserved[0] = prof_grain;            /* JIT block depth set, 0: none */
+    hdr.ph_Reserved[1] = prof_emu68() ? 1UL : 0UL;
 
     if ((eb->AttnFlags & AFF_68010) != 0) { hdr.ph_Flags |= PROFF_FMTVALID; }
     if (prof_dropped != 0UL)              { hdr.ph_Flags |= PROFF_OVERFLOW; }
