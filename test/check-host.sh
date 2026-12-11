@@ -297,6 +297,24 @@ assert d["status"] == "ok", d["status"]          # a SYSTEM profile, no --allow-
 assert d["quality"]["idle_pct"] > 85.0, d["quality"]
 PY
 
+check "the code view reads any hunk file it is given (as for --lib libraries)" "$PY" - "$R" "$NM" <<'PY'
+import importlib.machinery, importlib.util, subprocess, sys
+loader = importlib.machinery.SourceFileLoader("gr", sys.argv[1])
+spec = importlib.util.spec_from_loader("gr", loader); gr = importlib.util.module_from_spec(spec); loader.exec_module(gr)
+syms = {}
+for line in subprocess.run([sys.argv[2], "build/geigerchain"], capture_output=True, text=True).stdout.splitlines():
+    f = line.split()
+    if len(f) == 3 and f[1] in "tT":
+        syms[f[2]] = int(f[0], 16)
+lo, hi = syms["_chain_leaf"], syms["_chain_mid"]
+per = {("_chain_leaf", lo, hi): {lo + 4: 7}}       # the instruction after link.w
+got = gr.image_code(per, "build/geigerchain", sys.argv[2], "build/geigerchain.map", ".",
+                    60, 700, False, None)
+ins = got["_chain_leaf"]["ins"]
+assert ins and all(lo <= int(i[0], 16) < hi for i in ins), ins[:3]
+assert sum(i[2] for i in ins) == 7, ins
+PY
+
 # The same checks must reject what is wrong.
 "$PY" -c "
 for l in open('spin.ranges'):

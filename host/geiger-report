@@ -875,6 +875,8 @@ class LibSymbols:
     def __init__(self, name, spec, run_sizes, nm):
         self.name = name
         self.exe = spec["exe"]
+        self.map = spec.get("map")
+        self.objdir = spec.get("objdir", ".")
         self.ok = False
         self.nsyms = 0
 
@@ -3099,26 +3101,54 @@ def function_source(lines, counts, context=3, cap=400):
 def function_code(prof, res, samples, exe, nm, mapfile=None, objdir=".",
                   most=60, cap=700, source=True, only=None):
     """{function: {"ins": [[offset, instruction, samples, source line]]}} for
-    the program's hottest functions: its own instructions, from objdump on
-    the executable, and the samples that landed on each.  Source lines come
-    from the objects' DWARF when they were built with -g."""
-    if not exe:
-        return {}
-    if ".text" not in res.sections or ".text" not in res.sorted_syms:
-        return raw_function_code(prof, res, samples, nm, most, cap, only)
-    addrs, rows = res.sorted_syms[".text"]
-    if not addrs:
-        return {}
-    per = defaultdict(lambda: defaultdict(int))
-    for pc, _sr, _fmt, _task, _t in samples:
-        hunk, off = res.link_time(pc)
-        if hunk is None or hunk >= len(res.sections) or res.sections[hunk] != ".text":
+    the hottest functions: their instructions, from objdump on the file they
+    came from, and the samples that landed on each.  The program's, and those
+    of every library named with --lib whose file matched the run.  Source
+    lines come from the objects' DWARF when they were built with -g."""
+    out = {}
+    if exe:
+        if ".text" not in res.sections or ".text" not in res.sorted_syms:
+            out.update(raw_function_code(prof, res, samples, nm, most, cap, only))
+        else:
+            addrs, rows = res.sorted_syms[".text"]
+            per = defaultdict(lambda: defaultdict(int))
+            for pc, _sr, _fmt, _task, _t in samples:
+                hunk, off = res.link_time(pc)
+                if hunk is None or hunk >= len(res.sections) or res.sections[hunk] != ".text":
+                    continue
+                _per_add(per, addrs, rows, off)
+            out.update(image_code(per, exe, nm, mapfile, objdir, most, cap, source, only))
+    # A library's code is a hunk file of its own, read the same way.
+    for libidx, lib in getattr(res, "libsyms", {}).items():
+        if not getattr(lib, "ok", False) or ".text" not in lib.sorted_syms:
             continue
-        i = bisect.bisect_right(addrs, off) - 1
-        if i < 0:
-            continue
-        end = addrs[i + 1] if i + 1 < len(addrs) else addrs[i] + 0x10000
-        per[(rows[i][1], addrs[i], end)][off] += 1
+        addrs, rows = lib.sorted_syms[".text"]
+        per = defaultdict(lambda: defaultdict(int))
+        for pc, _sr, _fmt, _task, _t in samples:
+            got = res.lib_link_time(pc)
+            if got is None or got[0] != libidx or got[1] != 0:
+                continue
+            _per_add(per, addrs, rows, got[2])
+        for name, entry in image_code(per, lib.exe, nm, lib.map, lib.objdir,
+                                      most, cap, source, only).items():
+            out.setdefault(name, entry)
+    return out
+
+
+def _per_add(per, addrs, rows, off):
+    """Count one sample at link-time offset `off` under its function."""
+    i = bisect.bisect_right(addrs, off) - 1
+    if i < 0:
+        return
+    end = addrs[i + 1] if i + 1 < len(addrs) else addrs[i] + 0x10000
+    per[(rows[i][1], addrs[i], end)][off] += 1
+
+
+def image_code(per, exe, nm, mapfile, objdir, most, cap, source, only):
+    """The code view of the functions in `per` ({(name, start, end): {offset:
+    samples}}), from the hunk file `exe` and, for source lines, its map."""
+    if not per:
+        return {}
     total = sum(sum(v.values()) for v in per.values()) or 1
     hot = sorted(per.items(), key=lambda kv: -sum(kv[1].values()))[:most]
     if only is not None:
@@ -3860,7 +3890,8 @@ def report_function(prof, res, samples, model, want, args):
         elif row["kind"] == "program":
             print("  code       not available for this function")
         else:
-            print("  code       only the program's own code is disassembled")
+            print("  code       only for the program and for libraries given "
+                  "with --lib")
         return out, 0
 
     ins = entry["ins"]
