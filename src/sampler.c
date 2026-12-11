@@ -41,10 +41,13 @@
 /* ------------------------------------------------------------- logging --- */
 
 /*
- * Straight to the serial port, which is what tools/amiberry-run.sh captures, and
- * optionally to stdout as well, which is what somebody sitting at a real
- * machine wants.  Both, because the tool has to be usable in an emulator
- * harness and on a desk.
+ * To the serial port, which is what an emulator harness may capture, and
+ * optionally to stdout as well.  The library keeps serial on: programs built
+ * on it (AmiNetXDuo's tests/perf/prof) are read from the serial log.  The
+ * Geiger command turns it off unless asked (SERIAL): RawPutChar() waits for
+ * every byte, a millisecond each at 9600 baud, so Geiger's table cost 1.6 s
+ * on an A3000 even with its output going to NIL:, and whatever hangs on the
+ * serial port received it.
  */
 #ifndef RawPutChar
 #  define RawPutChar(c) \
@@ -52,10 +55,16 @@
 #endif
 
 static BOOL prof_console;
+static BOOL prof_serial = TRUE;
 
 VOID prof_log_console(BOOL on)
 {
     prof_console = on;
+}
+
+VOID prof_log_serial(BOOL on)
+{
+    prof_serial = on;
 }
 
 /* vsniprintf, not vsnprintf: the double formatter drags in
@@ -81,11 +90,14 @@ int      i;
     (VOID)vsniprintf(line, sizeof(line) - 2, fmt, ap);
     va_end(ap);
 
-    for (i = 0; line[i] != '\0'; i++)
+    if (prof_serial)
     {
-        RawPutChar((UBYTE)line[i]);
+        for (i = 0; line[i] != '\0'; i++)
+        {
+            RawPutChar((UBYTE)line[i]);
+        }
+        RawPutChar((UBYTE)'\n');
     }
-    RawPutChar((UBYTE)'\n');
 
     if (prof_console)
     {
@@ -1671,7 +1683,8 @@ int              pass;
        the way the tables above are sized: almost no library carries the tag,
        and the ones that do have a handful of hunks each.  1.5 KB. */
     prof_maxlibsegs = 128UL;
-    prof_maxranges  = nlib * 2UL + prof_maxlibsegs + 128UL + 256UL;  /* residents */
+    prof_maxranges  = nlib * 2UL + prof_maxlibsegs + 128UL + 256UL   /* residents */
+                    + 256UL;                    /* Shell processes' programs */
 
     prof_libs   = (struct ProfLib *)AllocMem(prof_maxlibs * (ULONG)sizeof(struct ProfLib), MEMF_ANY | MEMF_CLEAR);
     prof_lvos   = (struct ProfLVO *)AllocMem(prof_maxlvos * (ULONG)sizeof(struct ProfLVO), MEMF_ANY | MEMF_CLEAR);

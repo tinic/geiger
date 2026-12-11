@@ -389,8 +389,10 @@ VOID        prof_gap_summary(ULONG *total_cck, ULONG *sampled_cck,
 
 /* RawDoFmt-free logging to the serial port, which is where amiberry-run.sh
    captures output from.  prof_log_console() sends it to stdout as well, which
-   is what somebody sitting at a real machine wants. */
+   is what somebody sitting at a real machine wants, and prof_log_serial(FALSE)
+   stops the serial copy, which costs a millisecond a character at 9600 baud. */
 VOID        prof_log(const char *fmt, ...);
 VOID        prof_log_console(BOOL on);
+VOID        prof_log_serial(BOOL on);
 
 #endif /* PROFILE_PROF_H */

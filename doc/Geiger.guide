@@ -55,6 +55,7 @@ profiles everything. Without SECONDS=, Ctrl-C stops.
 @{b}FOLDED=file@{ub}      folded stacks, for flame-graph tools
 @{b}TOP=n@{ub}            lines in the tables; 20 by default
 @{b}QUIET@{ub}            print nothing
+@{b}SERIAL@{ub}           copy the output to the serial port too
 @endnode
 
 @node Stacks "Call stacks"

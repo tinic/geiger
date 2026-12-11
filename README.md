@@ -58,6 +58,7 @@ writes the profile to a file for the report on your development machine. Some mo
 | `TOP=`*n* | Lines in the tables. Default 20. |
 | `WATCH=`*lib*/*offset*/*length* | Record the callers of one range of a library's code. See `doc/internals.md`. |
 | `QUIET` | Print nothing. |
+| `SERIAL` | Copy the output to the serial port too, for a harness that captures it. It costs a millisecond a character at 9600 baud. |
 
 ## On your development machine
 

@@ -2,7 +2,7 @@
  * Geiger, sample any AmigaOS program.
  *
  *      Geiger [RATE=n] [SAMPLES=n] [CHANNEL=n] [STACK=n] [OUT=file]
- *              [FOLDED=file] [TOP=n] [QUIET] <program> [arguments]
+ *              [FOLDED=file] [TOP=n] [QUIET] [SERIAL] <program> [arguments]
  *
  *      Geiger ATTACH=<task> [SECONDS=n] ...     a program already running
  *      Geiger SYSTEM [SECONDS=n] ...             everything, until Ctrl-C
@@ -37,11 +37,11 @@
 #define TEMPLATE \
     "RATE/K/N,SAMPLES/K/N,CHANNEL/K/N,STACK/K/N,OUT/K,FOLDED/K,TOP/K/N," \
     "WATCH/K,WATCHMAX/K/N,ATTACH/K,SYSTEM/S,SECONDS/K/N,CALLS/K/N," \
-    "CALLSCAN/K/N,QUIET/S,COMMAND/F"
+    "CALLSCAN/K/N,QUIET/S,SERIAL/S,COMMAND/F"
 
 enum { OPT_RATE, OPT_SAMPLES, OPT_CHANNEL, OPT_STACK, OPT_OUT, OPT_FOLDED,
        OPT_TOP, OPT_WATCH, OPT_WATCHMAX, OPT_ATTACH, OPT_SYSTEM, OPT_SECONDS,
-       OPT_CALLS, OPT_CALLSCAN, OPT_QUIET, OPT_COMMAND, OPT_COUNT };
+       OPT_CALLS, OPT_CALLSCAN, OPT_QUIET, OPT_SERIAL, OPT_COMMAND, OPT_COUNT };
 
 /*
  * WATCH=<library>/<hex offset>/<hex length>
@@ -201,7 +201,7 @@ char                         buf[256];
  */
 static const struct ProfRange *ranges;
 static ULONG                   nranges;
-static UWORD                   order[512];    /* indices, sorted by pr_Lo */
+static UWORD                  *order;         /* indices, sorted by pr_Lo */
 static ULONG                   norder;
 
 static VOID sort_ranges(VOID)
@@ -209,14 +209,27 @@ static VOID sort_ranges(VOID)
 ULONG i, j;
 
     ranges = prof_range_table(&nranges);
-    norder = nranges < 512UL ? nranges : 512UL;
+    /* All of them.  This was capped at 512 while the sampler records up to
+       2 x libraries + library hunks + 640, so on a big system the last
+       ranges were silently left out and their samples went unattributed. */
+    if (order != NULL)
+    {
+        FreeVec(order);
+    }
+    norder = 0UL;
+    order = (UWORD *)AllocVec((nranges + 1UL) * (ULONG)sizeof(UWORD), MEMF_ANY);
+    if (order == NULL)
+    {
+        return;
+    }
+    norder = nranges < 65535UL ? nranges : 65535UL;
 
     for (i = 0UL; i < norder; i++)
     {
         order[i] = (UWORD)i;
     }
 
-    /* Insertion sort: a couple of hundred entries, once. */
+    /* Insertion sort: a few hundred entries, once a table. */
     for (i = 1UL; i < norder; i++)
     {
     UWORD v = order[i];
@@ -1160,6 +1173,7 @@ int              i;
 
     quiet = (BOOL)(opt[OPT_QUIET] != 0L);
     prof_log_console((BOOL)!quiet);
+    prof_log_serial((BOOL)(opt[OPT_SERIAL] != 0L));
 
     top     = opt[OPT_TOP]     ? *(LONG *)opt[OPT_TOP]     : DEFAULT_TOP;
     stack   = opt[OPT_STACK]   ? (ULONG)*(LONG *)opt[OPT_STACK]   : DEFAULT_STACK;
@@ -1247,7 +1261,7 @@ int              i;
             FreeArgs(rd);
             return(RETURN_ERROR);
         }
-        (VOID)sniprintf(name, sizeof(name), "%s", (const char *)opt[OPT_ATTACH]);
+        (VOID)sniprintf(name, sizeof(name), "%.63s", (const char *)opt[OPT_ATTACH]);
         if (aseg != (BPTR)0)
         {
             prof_set_target(aseg, name);
@@ -1419,6 +1433,11 @@ int              i;
     }
 
     sym_free();
+    if (order != NULL)
+    {
+        FreeVec(order);
+        order = NULL;
+    }
     prof_free();
     FreeArgs(rd);
     return(seg != (BPTR)0 ? rc : RETURN_OK);
